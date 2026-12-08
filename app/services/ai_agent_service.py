@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from google.genai import errors
 from pydantic import BaseModel
 
-from app.config.settings import GEMINI_API_KEY
+from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL
 from app.services.gemini_formatter import client, generate_content_with_retry, is_transient_gemini_error
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.cache.redis_cache import get_cached_data, set_cached_data # Import caching utilities
@@ -61,7 +61,7 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
         logger.debug(f"Prompt sent to Gemini: {user_content}")
         
         response = await generate_content_with_retry(
-            model="gemini-2.5-flash", 
+            model=GEMINI_MODEL,
             contents=user_content,
             config={
                 "response_mime_type": "application/json",

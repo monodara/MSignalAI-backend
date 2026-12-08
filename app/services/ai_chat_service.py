@@ -13,7 +13,7 @@ from langchain.tools import tool # Decorator for creating tools
 from langgraph.checkpoint.memory import InMemorySaver
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage # Added for clarity in prompt
 
-from app.config.settings import GEMINI_API_KEY
+from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL
 from app.services.gemini_formatter import client # Re-use the Gemini client
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.services.ai_agent_service import analyze_stock_with_gemini
@@ -86,7 +86,7 @@ tools = [get_stock_state_tool, perform_ai_analysis_tool, search_stock_symbol_too
 
 # Initialize the ChatGoogleGenerativeAI model
 # Ensure GEMINI_API_KEY is set in your environment
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2, google_api_key=GEMINI_API_KEY) # Changed model to gemini-3-flash-preview
+llm = ChatGoogleGenerativeAI(model=GEMINI_MODEL, temperature=0.2, google_api_key=GEMINI_API_KEY)
 
 # Define the prompt template for the agent
 prompt = (
