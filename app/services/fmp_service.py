@@ -1,4 +1,5 @@
 # backend/app/services/fmp_service.py
+import asyncio
 import requests
 import logging
 from typing import List, Dict, Any, Optional
@@ -7,6 +8,8 @@ from fastapi import HTTPException
 from app.config.settings import FMP_API_KEY, FMP_API_URL
 
 logger = logging.getLogger(__name__)
+
+HTTP_TIMEOUT_SECONDS = 20
 
 async def _make_fmp_request(endpoint: str, symbol: str, limit: int = 4, period: str = "quarter") -> List[Dict[str, Any]]:
     """
@@ -26,7 +29,9 @@ async def _make_fmp_request(endpoint: str, symbol: str, limit: int = 4, period: 
 
     try:
         logger.info(f"Fetching {endpoint} for {symbol} from FMP API.")
-        response = requests.get(url, params=params)
+        # `requests` is blocking: run it in a worker thread so it does not stall the event loop
+        # (this is what lets the three statement requests run in parallel), with a timeout.
+        response = await asyncio.to_thread(requests.get, url, params=params, timeout=HTTP_TIMEOUT_SECONDS)
         response.raise_for_status()  # Raise an exception for HTTP errors
         data = response.json()
 

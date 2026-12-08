@@ -2,6 +2,7 @@ import logging
 from fastapi import HTTPException
 from datetime import datetime, timezone
 from app.cache.redis_cache import get_cached_data, set_cached_data
+from app.cache.single_flight import single_flight
 from app.database.crud import insert_stock_data
 from app.services.twelve_data import fetch_time_series, search_symbols
 from app.config.settings import MARKET_ETFS
@@ -9,6 +10,17 @@ from app.config.settings import MARKET_ETFS
 logger = logging.getLogger(__name__)
 
 async def get_stock_price_service(symbol: str, interval: str = "1day"):
+    cache_key = f"price:{symbol}:{interval}"
+    cached_data = get_cached_data(cache_key)
+    if cached_data:
+        return cached_data
+
+    # MACD, RSI and Bollinger Bands all ask for the same prices at the same time. Share one provider
+    # call between them instead of spending the (rate-limited) data provider quota three times.
+    return await single_flight(cache_key, lambda: _load_stock_price(symbol, interval))
+
+
+async def _load_stock_price(symbol: str, interval: str = "1day"):
     cache_key = f"price:{symbol}:{interval}"
     cached_data = get_cached_data(cache_key)
     if cached_data:

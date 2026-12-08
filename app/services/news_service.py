@@ -4,6 +4,7 @@ import logging
 from fastapi import HTTPException
 
 from app.cache.redis_cache import get_cached_data, set_cached_data
+from app.cache.single_flight import single_flight
 from app.services.tavily_news import fetch_news_from_tavily
 from app.services.gemini_formatter import format_news_with_gemini
 
@@ -19,6 +20,11 @@ async def get_stock_news_service(symbol: str, time_range_days: int = 1) -> List[
         logger.info(f"News Service: Cache hit for {symbol} (last {time_range_days} days).")
         return cached_data.get("events", [])
 
+    # Fetching and formatting news is slow and uses an LLM, so concurrent requests share one run.
+    return await single_flight(cache_key, lambda: _load_stock_news(symbol, time_range_days, cache_key))
+
+
+async def _load_stock_news(symbol: str, time_range_days: int, cache_key: str) -> List[Dict[str, Any]]:
     logger.info(f"News Service: Cache miss for {symbol} (last {time_range_days} days). Fetching raw news...")
     try:
         # 1. Fetch raw news from Tavily

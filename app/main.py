@@ -1,3 +1,4 @@
+import os
 import uvicorn
 import logging
 from contextlib import asynccontextmanager
@@ -49,7 +50,8 @@ def health_check():
     """
     Health check endpoint.
     """
-    return {"status": "ok"}
+    # K_REVISION is set by Cloud Run, which makes it easy to see which revision is serving traffic.
+    return {"status": "ok", "revision": os.getenv("K_REVISION")}
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)

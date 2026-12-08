@@ -1,3 +1,4 @@
+import asyncio
 import requests
 import logging
 from typing import Optional, Dict, Any
@@ -5,6 +6,8 @@ from fastapi import HTTPException
 from app.config.settings import TWELVE_DATA_API_KEY, TWELVE_DATA_API_URL
 
 logger = logging.getLogger(__name__)
+
+HTTP_TIMEOUT_SECONDS = 20
 
 def _check_api_key():
     if not TWELVE_DATA_API_KEY or TWELVE_DATA_API_KEY == "your_api_key_here":
@@ -15,7 +18,11 @@ async def _make_request(endpoint: str, params: Dict[str, Any]) -> Dict[str, Any]
     _check_api_key()
     params["apikey"] = TWELVE_DATA_API_KEY
     try:
-        response = requests.get(f"{TWELVE_DATA_API_URL}/{endpoint}", params=params)
+        # `requests` is blocking: run it in a worker thread so it does not stall the event loop,
+        # and set a timeout so a hung provider cannot hold the request forever.
+        response = await asyncio.to_thread(
+            requests.get, f"{TWELVE_DATA_API_URL}/{endpoint}", params=params, timeout=HTTP_TIMEOUT_SECONDS
+        )
         response.raise_for_status()
         data = response.json()
         if data.get("status") == "error":
