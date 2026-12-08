@@ -26,7 +26,8 @@ async def _cached_daily_computation(kind: str, symbol: str, horizon: int, comput
     closes = price["data"]["close"]
     timestamps = price["data"]["timestamps"]
     # Keyed by the last bar, so a new daily bar produces a new result.
-    cache_key = f"{kind}:v1:{symbol}:{horizon}:{timestamps[-1][:10] if timestamps else 'none'}"
+    # v2: the live ARIMA range is refitted on recent bars.
+    cache_key = f"{kind}:v2:{symbol}:{horizon}:{timestamps[-1][:10] if timestamps else 'none'}"
 
     cached = get_cached_data(cache_key)
     if cached:

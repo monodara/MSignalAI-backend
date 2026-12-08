@@ -159,6 +159,27 @@ def _bands(forecast: Forecast, dates: List[str]) -> List[Dict[str, Any]]:
     return bands
 
 
+def _live_arima_forecast(backtested: "ArimaModel", log_prices: np.ndarray, horizon: int) -> Forecast:
+    """
+    The backtest keeps the parameters fitted on the first TRAIN_BARS bars. For the live range the
+    selected order is refitted on the most recent TRAIN_BARS bars, so its volatility reflects the
+    current period instead of the start of the history. Falls back to the backtested model if the
+    refit fails.
+    """
+    from statsmodels.tsa.arima.model import ARIMA
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = ARIMA(log_prices[-TRAIN_BARS:], order=backtested.order).fit()
+        prediction = result.get_forecast(horizon)
+        return Forecast(mean=np.asarray(prediction.predicted_mean), std=np.asarray(prediction.se_mean))
+    except Exception as e:
+        logger.warning(f"Forecast: ARIMA refit failed, using the backtested parameters: {e}")
+        backtested.extend(log_prices[len(log_prices) - horizon:])  # bars after the last backtest origin
+        return backtested.forecast(horizon)
+
+
 def compute_forecast(closes: List[float], timestamps: List[str], horizon: int = 5) -> Dict[str, Any]:
     """
     Runs the walk-forward backtest for all models and returns the live bands of the best one.
@@ -222,8 +243,7 @@ def compute_forecast(closes: List[float], timestamps: List[str], horizon: int = 
 
     # Live forecast from the last bar with the selected model.
     if selected == "arima" and arima is not None:
-        arima.extend(log_prices[n - horizon:])  # bars after the last backtest origin
-        live = arima.forecast(horizon)
+        live = _live_arima_forecast(arima, log_prices, horizon)
     else:
         live = simple_models[selected](log_prices, horizon)
 

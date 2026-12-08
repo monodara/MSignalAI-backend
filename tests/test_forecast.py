@@ -96,3 +96,16 @@ def test_interval_helper_uses_log_normal_bounds():
     low, high = fc.interval(forecast, fc.Z_80, 1)
     assert low == pytest.approx(100 * math.exp(-0.1 * fc.Z_80))
     assert high == pytest.approx(100 * math.exp(0.1 * fc.Z_80))
+
+
+def test_live_arima_range_uses_recent_volatility():
+    """Calm first year, volatile second year: the live ARIMA range must reflect the recent period."""
+    rng = np.random.default_rng(11)
+    returns = np.concatenate([rng.normal(0, 0.005, 250), rng.normal(0, 0.03, 250)])
+    log_prices = np.log(100) + np.cumsum(returns)
+    backtested = fc.ArimaModel(log_prices[: fc.TRAIN_BARS])
+    live = fc._live_arima_forecast(backtested, log_prices, 5)
+    recent_sigma = np.std(returns[-250:], ddof=1)
+    # One-day standard deviation close to the recent volatility, far above the calm first year.
+    assert live.std[0] == pytest.approx(recent_sigma, rel=0.3)
+    assert live.std[0] > 3 * np.std(returns[:250], ddof=1)
