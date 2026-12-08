@@ -14,6 +14,15 @@ from app.cache.redis_cache import get_cached_data, set_cached_data # Import cach
 
 logger = logging.getLogger(__name__)
 
+def analysis_cache_key(symbol: str, timeframe: str) -> str:
+    return f"ai_analysis:{symbol}:{timeframe}"
+
+
+def get_cached_analysis(symbol: str, timeframe: str = "1day") -> Optional[Dict[str, Any]]:
+    """Returns a previously generated analysis if it is still cached. Never calls the model."""
+    return get_cached_data(analysis_cache_key(symbol, timeframe))
+
+
 async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Optional[Dict[str, Any]]:
     """
     Analyzes the stock state using the Gemini AI model and returns a structured analysis.
@@ -23,7 +32,7 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
         logger.error("Gemini client is not configured, cannot analyze stock.")
         return None
 
-    cache_key = f"ai_analysis:{symbol}:{timeframe}"
+    cache_key = analysis_cache_key(symbol, timeframe)
     cached_analysis = get_cached_data(cache_key)
     if cached_analysis:
         logger.info(f"AI Agent Service: Cache hit for {symbol}-{timeframe}.")
