@@ -8,7 +8,7 @@ from google.genai import errors
 from pydantic import BaseModel
 
 from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL
-from app.services.gemini_formatter import client, generate_content_with_retry, is_transient_gemini_error
+from app.services.gemini_formatter import client, generate_content_with_retry, is_quota_exhausted, is_transient_gemini_error
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.cache.redis_cache import get_cached_data, set_cached_data # Import caching utilities
 
@@ -90,6 +90,11 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
 
     except errors.APIError as e:
         logger.error(f"Gemini API error while analyzing {symbol}: {e}")
+        if is_quota_exhausted(e):
+            raise HTTPException(
+                status_code=503,
+                detail="The AI analysis has reached its daily usage limit. Please try again tomorrow.",
+            )
         if is_transient_gemini_error(e):
             raise HTTPException(
                 status_code=503,

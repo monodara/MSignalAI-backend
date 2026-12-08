@@ -7,14 +7,21 @@ from typing import List, Dict, Any
 import uuid
 from fastapi import HTTPException
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 from pydantic import BaseModel
 
 from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
 
-client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+# Without a timeout a stuck Gemini call can hold a request for minutes. The value is in milliseconds.
+GEMINI_TIMEOUT_MS = 60_000
+
+client = (
+    genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS))
+    if GEMINI_API_KEY
+    else None
+)
 
 EVENT_SCHEMA = {
     "type": "ARRAY",
@@ -74,9 +81,22 @@ TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 RETRY_DELAYS_SECONDS = (1.0, 3.0)
 
 
+def is_quota_exhausted(error: Exception) -> bool:
+    """True for a 429 caused by a daily quota (e.g. the free tier's requests per day), not a short burst."""
+    return (
+        isinstance(error, errors.APIError)
+        and getattr(error, "code", None) == 429
+        and "PerDay" in str(error)
+    )
+
+
 def is_transient_gemini_error(error: Exception) -> bool:
-    """True for Gemini API errors that usually go away when the request is repeated."""
-    return isinstance(error, errors.APIError) and getattr(error, "code", None) in TRANSIENT_STATUS_CODES
+    """True for Gemini API errors that usually go away when the request is repeated within seconds."""
+    return (
+        isinstance(error, errors.APIError)
+        and getattr(error, "code", None) in TRANSIENT_STATUS_CODES
+        and not is_quota_exhausted(error)
+    )
 
 
 async def generate_content_with_retry(**kwargs: Any) -> Any:
