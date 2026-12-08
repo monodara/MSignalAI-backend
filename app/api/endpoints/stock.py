@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter
+from app.services.stock_state_service import get_stock_state_for_analysis
 from app.services.price_service import get_stock_price_service
 from app.services.macd_service import get_macd_data_service
 from app.services.rsi_service import get_rsi_data_service
@@ -28,6 +30,17 @@ async def get_bollinger_data(symbol: str, interval: str = "1day", period: int = 
 @router.get("/stock/{symbol}/news")
 async def get_stock_news(symbol: str, time_range_days: int = 7):
     return await get_stock_news_service(symbol, time_range_days)
+
+@router.get("/stock/{symbol}/state")
+async def get_stock_state(symbol: str, timeframe: str = "1day"):
+    """
+    Returns the rule-based technical, fundamental and news state that the AI analysis is based on.
+    """
+    stock_state = await get_stock_state_for_analysis(symbol, timeframe)
+    return {
+        **stock_state.model_dump(),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 @router.get("/stock/{symbol}/fundamental")
 async def get_fundamental_data(symbol: str, period: str = "quarter", limit: int = 4):

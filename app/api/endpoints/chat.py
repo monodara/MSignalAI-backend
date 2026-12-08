@@ -31,7 +31,7 @@ async def send_message(
     logger.info(f"Received user message for session {session} ({len(message)} chars)")
 
     try:
-        ai_response = await handle_chat_message(message, session)
+        ai_response = await handle_chat_message(message, session, body.history if body else None)
         return {"response": ai_response}
     except HTTPException:
         raise

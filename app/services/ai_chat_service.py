@@ -96,6 +96,8 @@ prompt = (
     "If a user asks for an analysis, use the 'perform_ai_analysis_tool'. "
     "If a user asks for detailed information about a stock's state (technical, fundamental, news), use 'get_stock_state_tool'. "
     "If the user mentions a company name and you need to find its stock symbol, use the 'search_stock_symbol_tool'. "
+    "Whenever you mention a specific stock, write its ticker as a Markdown link to its chart page, "
+    "for example [AAPL](/stock/AAPL), so the user can open it directly. "
     "Do not give financial advice. State that you are an AI analyst and cannot provide buy/sell recommendations."
 )
 
@@ -129,21 +131,56 @@ def _extract_text(content: Any) -> str:
     return str(content)
 
 
-async def handle_chat_message(user_message: str, session_id: str = "default_session") -> str: # Modified signature
+# Limit for the conversation history a client may send to restore context.
+MAX_HISTORY_MESSAGES = 20
+
+
+def _history_to_messages(history: Optional[List[Any]]) -> List[Any]:
+    """
+    Converts client-provided chat history into LangChain messages.
+    Only the last MAX_HISTORY_MESSAGES are used, and leading AI messages are dropped
+    because the conversation sent to Gemini has to start with a user turn.
+    """
+    messages: List[Any] = []
+    for item in (history or [])[-MAX_HISTORY_MESSAGES:]:
+        sender = getattr(item, "sender", None)
+        text = getattr(item, "text", "")
+        if not text:
+            continue
+        if sender == "user":
+            messages.append(HumanMessage(content=text))
+        elif sender == "ai" and messages:
+            messages.append(AIMessage(content=text))
+    return messages
+
+
+async def handle_chat_message(
+    user_message: str,
+    session_id: str = "default_session",
+    history: Optional[List[Any]] = None,
+) -> str:
     """
     Handles a user's chat message using a LangChain agent with Gemini,
     including function calling and conversation memory.
+
+    Memory lives in process memory (InMemorySaver) and is lost when the Cloud Run instance
+    restarts. If the thread has no memory yet but the client sent its history, that history
+    is used to restore the context.
     """
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=500, detail="Gemini API key is not configured.")
 
     try:
-        # Invoke the agent with the current input and memory
-        response = await agent.ainvoke(
-            {"messages": [HumanMessage(content=user_message)]}, # Only pass the current user message
-            {"configurable": {"thread_id": session_id}}, # Use session_id for memory
-        )
-        
+        config = {"configurable": {"thread_id": session_id}}
+        messages: List[Any] = [HumanMessage(content=user_message)]
+
+        if history:
+            state = await agent.aget_state(config)
+            if not (state.values or {}).get("messages"):
+                messages = _history_to_messages(history) + messages
+
+        response = await agent.ainvoke({"messages": messages}, config)
+
         ai_response_message = response["messages"][-1]
         return _extract_text(getattr(ai_response_message, "content", ai_response_message))
 

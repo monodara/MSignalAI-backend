@@ -1,6 +1,7 @@
 # backend/app/services/ai_agent_service.py
 import logging
 import json
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel
 
@@ -77,6 +78,7 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
                 logger.warning(f"Gemini returned unexpected analysis type for {stock_state.symbol}: {type(analysis)}")
                 return None
             
+            analysis_dict["generated_at"] = datetime.now(timezone.utc).isoformat()
             set_cached_data(cache_key, analysis_dict, ex=3600) # Cache for 1 hour
             logger.info(f"AI Agent Service: Cached analysis for {symbol}-{timeframe}.")
             return analysis_dict
