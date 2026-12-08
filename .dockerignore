@@ -8,3 +8,8 @@ __pycache__/
 .ruff_cache/
 .vscode/
 .idea/
+tests/
+.github/
+pytest.ini
+requirements-dev.txt
+.pytest_cache/
