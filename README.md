@@ -35,8 +35,9 @@ a random walk with constant volatility, EWMA (RiskMetrics) volatility, and ARIMA
 benchmark. Each model is backtested walk-forward from bar 250 onward, so at every starting day it only
 sees earlier prices. They are compared on coverage (how often the actual close fell inside the range)
 and on the 80% interval score, which penalizes both width and misses. The model with the best score
-draws the live range. Consecutive 5-day windows overlap, so the number of independent checks
-(about 49) is reported next to the coverage.
+draws the live range. For the live range, ARIMA is refitted on the latest 250 bars, because the
+backtest keeps the parameters from the first 250. Consecutive 5-day windows overlap, so the number
+of independent checks (about 49) is reported next to the coverage.
 
 **Signal history** (`signal_stats.py`). For each signal type (MACD crossovers and zero crosses, RSI
 zones, MACD and RSI divergences, Bollinger Band events), the forward 5-day returns after past
