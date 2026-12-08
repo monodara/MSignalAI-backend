@@ -3,10 +3,12 @@ import logging
 import json
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional, List
+from fastapi import HTTPException
+from google.genai import errors
 from pydantic import BaseModel
 
 from app.config.settings import GEMINI_API_KEY
-from app.services.gemini_formatter import client
+from app.services.gemini_formatter import client, generate_content_with_retry, is_transient_gemini_error
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.cache.redis_cache import get_cached_data, set_cached_data # Import caching utilities
 
@@ -58,7 +60,7 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
         logger.info(f"Invoking Gemini for stock analysis: {stock_state.symbol}")
         logger.debug(f"Prompt sent to Gemini: {user_content}")
         
-        response = await client.aio.models.generate_content(
+        response = await generate_content_with_retry(
             model="gemini-2.5-flash", 
             contents=user_content,
             config={
@@ -86,6 +88,14 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
             logger.warning(f"Gemini returned no parsed analysis for {stock_state.symbol}. Raw text: {response.text}")
             return None
 
+    except errors.APIError as e:
+        logger.error(f"Gemini API error while analyzing {symbol}: {e}")
+        if is_transient_gemini_error(e):
+            raise HTTPException(
+                status_code=503,
+                detail="The AI service is busy right now. Please try again in a few seconds.",
+            )
+        return None
     except Exception as e:
         logger.error(f"Error analyzing stock with Gemini for {symbol}: {e}")
         return None

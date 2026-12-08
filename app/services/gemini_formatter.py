@@ -1,9 +1,13 @@
 # backend/app/services/gemini_formatter.py
+import asyncio
 import json
 import logging
+import random
 from typing import List, Dict, Any
 import uuid
+from fastapi import HTTPException
 from google import genai
+from google.genai import errors
 from pydantic import BaseModel
 
 from app.config.settings import GEMINI_API_KEY
@@ -63,6 +67,35 @@ EVENT_SCHEMA = {
     }
 }
 
+# Gemini regularly answers 503 "model is overloaded" or 429 for a few seconds. These are worth retrying.
+TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+RETRY_DELAYS_SECONDS = (1.0, 3.0)
+
+
+def is_transient_gemini_error(error: Exception) -> bool:
+    """True for Gemini API errors that usually go away when the request is repeated."""
+    return isinstance(error, errors.APIError) and getattr(error, "code", None) in TRANSIENT_STATUS_CODES
+
+
+async def generate_content_with_retry(**kwargs: Any) -> Any:
+    """
+    Calls client.aio.models.generate_content and retries transient failures (overload, rate limit)
+    with a short backoff. Non-transient errors, and transient ones that persist, are re-raised.
+    """
+    if client is None:
+        raise RuntimeError("Gemini client is not configured.")
+
+    for attempt in range(len(RETRY_DELAYS_SECONDS) + 1):
+        try:
+            return await client.aio.models.generate_content(**kwargs)
+        except errors.APIError as e:
+            if not is_transient_gemini_error(e) or attempt == len(RETRY_DELAYS_SECONDS):
+                raise
+            delay = RETRY_DELAYS_SECONDS[attempt] + random.uniform(0, 0.5)
+            logger.warning(f"Gemini returned {e.code}, retrying in {delay:.1f}s (attempt {attempt + 1}).")
+            await asyncio.sleep(delay)
+
+
 async def format_news_with_gemini(raw_news_article_content: List[Dict[str, Any]], symbol: str) -> List[Dict[str, Any]]:
     """
     Formats a single raw news article (as a string) into a structured Event schema using Gemini LLM.
@@ -87,7 +120,7 @@ async def format_news_with_gemini(raw_news_article_content: List[Dict[str, Any]]
     try:
         logger.info(f"Invoking Gemini for symbol {symbol} with a single article.")
         
-        response = await client.aio.models.generate_content(
+        response = await generate_content_with_retry(
             model="gemini-2.5-flash",
             contents=user_content,
             config={
@@ -132,6 +165,11 @@ async def format_news_with_gemini(raw_news_article_content: List[Dict[str, Any]]
     except json.JSONDecodeError as je:
         logger.error(f"Gemini returned invalid JSON for article: {je}")
         return []
+    except errors.APIError as e:
+        # Raise instead of returning [] so callers do not cache an empty result for a failed call.
+        logger.error(f"Gemini formatting error for article: {e}")
+        status = 503 if is_transient_gemini_error(e) else 502
+        raise HTTPException(status_code=status, detail="News analysis is temporarily unavailable.")
     except Exception as e:
         logger.error(f"Gemini formatting error for article: {str(e)}")
         return []

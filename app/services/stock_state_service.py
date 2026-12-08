@@ -42,7 +42,13 @@ async def get_stock_state_for_analysis(symbol: str, timeframe: str = "1day") -> 
     )
 
     # 3. Fetch News Data
-    news_data = await get_stock_news_service(symbol, time_range_days=7)
+    # News is a nice-to-have input: if it cannot be fetched or formatted, continue without it
+    # instead of failing the whole analysis.
+    try:
+        news_data = await get_stock_news_service(symbol, time_range_days=7)
+    except HTTPException as e:
+        logger.warning(f"Stock state: continuing without news for {symbol}: {e.detail}")
+        news_data = []
 
     # 4. Construct TechnicalState
     technical_state = get_technical_state(macd_data, rsi_data, bollinger_data)
