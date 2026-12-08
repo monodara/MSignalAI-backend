@@ -52,8 +52,8 @@ def _parse_cors_origins(raw: Optional[str]) -> List[str]:
 CORS_ORIGINS = _parse_cors_origins(os.getenv("CORS_ORIGINS"))
 
 MARKET_ETFS = {
-    "SPY": "S&P 500 ETF",
-    "QQQ": "Nasdaq 100 ETF",
-    "DIA": "Dow Jones ETF",
-    "IWM": "Russell 2000 ETF"
+    "SPY": {"name": "S&P 500 ETF", "display_name": "S&P 500"},
+    "QQQ": {"name": "Nasdaq 100 ETF", "display_name": "Nasdaq 100"},
+    "DIA": {"name": "Dow Jones ETF", "display_name": "Dow Jones"},
+    "IWM": {"name": "Russell 2000 ETF", "display_name": "Russell 2000"},
 }

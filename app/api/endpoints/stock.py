@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter
 from app.services.stock_state_service import get_stock_state_for_analysis
-from app.services.price_service import get_stock_price_service
+from app.services.price_service import get_stock_price_service, summarize_daily_prices
 from app.services.macd_service import get_macd_data_service
 from app.services.rsi_service import get_rsi_data_service
 from app.services.bollinger_service import get_bollinger_data_service
@@ -30,6 +30,15 @@ async def get_bollinger_data(symbol: str, interval: str = "1day", period: int = 
 @router.get("/stock/{symbol}/news")
 async def get_stock_news(symbol: str, time_range_days: int = 7):
     return await get_stock_news_service(symbol, time_range_days)
+
+@router.get("/stock/{symbol}/quote")
+async def get_stock_quote(symbol: str):
+    """
+    Latest daily bar, change against the previous close and recent closes. Built from the cached
+    daily price series, so it is end-of-day data rather than a real-time quote.
+    """
+    price_payload = await get_stock_price_service(symbol, "1day")
+    return summarize_daily_prices(symbol, price_payload)
 
 @router.get("/stock/{symbol}/state")
 async def get_stock_state(symbol: str, timeframe: str = "1day"):

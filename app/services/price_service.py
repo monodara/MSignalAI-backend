@@ -1,4 +1,6 @@
+import asyncio
 import logging
+from typing import Any, Dict
 from fastapi import HTTPException
 from datetime import datetime, timezone
 from app.cache.redis_cache import get_cached_data, set_cached_data
@@ -105,54 +107,66 @@ async def _load_stock_price(symbol: str, interval: str = "1day"):
         logger.error(f"Price Service: Unexpected error during processing for {symbol}-{interval}: {e}")
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred while processing price data: {e}")
 
+# Number of recent daily closes returned for the home page sparklines.
+ETF_HISTORY_POINTS = 30
+
+
+def summarize_daily_prices(symbol: str, price_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Builds a compact summary (latest bar, change against the previous close, recent closes)
+    from a daily price payload.
+    """
+    data = price_payload["data"]
+    meta = price_payload["meta"]
+    closes = data["close"]
+
+    close = closes[-1]
+    previous_close = closes[-2] if len(closes) >= 2 else None
+    change = close - previous_close if previous_close is not None else None
+    change_percent = (change / previous_close * 100) if previous_close else None
+
+    return {
+        "symbol": symbol,
+        "close": close,
+        "open": data["open"][-1],
+        "high": data["high"][-1],
+        "low": data["low"][-1],
+        "volume": data["volume"][-1],
+        "datetime": data["timestamps"][-1],
+        "currency": meta.get("currency"),
+        "exchange": meta.get("exchange"),
+        "previous_close": previous_close,
+        "change": round(change, 4) if change is not None else None,
+        "change_percent": round(change_percent, 4) if change_percent is not None else None,
+        "history": closes[-ETF_HISTORY_POINTS:],
+    }
+
+
+async def _load_etf_summary(symbol: str) -> Dict[str, Any]:
+    info = MARKET_ETFS[symbol]
+    base = {"symbol": symbol, "name": info["name"], "display_name": info["display_name"]}
+    try:
+        price_payload = await get_stock_price_service(symbol, interval="1day")
+        logger.info(f"Market ETFs Service: Fetched data for ETF {symbol}.")
+        return {**summarize_daily_prices(symbol, price_payload), **base}
+    except HTTPException as e:
+        logger.warning(f"Market ETFs Service: Failed to fetch data for ETF {symbol}: {e.detail}")
+        return {**base, "error": e.detail}
+    except Exception as e:
+        logger.error(f"Market ETFs Service: Unexpected error for ETF {symbol}: {e}")
+        return {**base, "error": f"Unexpected error: {e}"}
+
+
 async def get_market_etfs_service():
-    etf_symbols = list(MARKET_ETFS.keys())
-    cache_key = "market_etfs:summary"
+    cache_key = "market_etfs:summary:v2"  # v2: adds change, history and display_name
     cached = get_cached_data(cache_key)
     if cached:
         logger.debug("Market ETFs Service: Cache hit.")
         return cached
 
     logger.debug("Market ETFs Service: Cache miss. Fetching ETF data...")
-    result = {}
-
-    for symbol in etf_symbols:
-        try:
-            price_payload = await get_stock_price_service(symbol, interval="1day")
-
-            data = price_payload["data"]
-            meta = price_payload["meta"]
-
-            # Get the last one 
-            idx = -1
-
-            result[symbol] = {
-                "symbol": symbol,
-                "name": MARKET_ETFS[symbol],
-                "close": data["close"][idx],
-                "open": data["open"][idx],
-                "high": data["high"][idx],
-                "low": data["low"][idx],
-                "volume": data["volume"][idx],
-                "datetime": data["timestamps"][idx],
-                "currency": meta.get("currency"),
-            }
-            logger.info(f"Market ETFs Service: Fetched data for ETF {symbol}.")
-        except HTTPException as e:
-            logger.warning(f"Market ETFs Service: Failed to fetch data for ETF {symbol}: {e.detail}")
-            result[symbol] = {
-                "symbol": symbol,
-                "name": MARKET_ETFS[symbol],
-                "error": e.detail,
-            }
-        except Exception as e:
-            logger.error(f"Market ETFs Service: Unexpected error for ETF {symbol}: {e}")
-            result[symbol] = {
-                "symbol": symbol,
-                "name": MARKET_ETFS[symbol],
-                "error": f"Unexpected error: {e}",
-            }
-
+    summaries = await asyncio.gather(*[_load_etf_summary(symbol) for symbol in MARKET_ETFS])
+    result = {summary["symbol"]: summary for summary in summaries}
 
     set_cached_data(cache_key, result, ex=300)
     logger.info("Market ETFs Service: Cached market ETFs summary.")
