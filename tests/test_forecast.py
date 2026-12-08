@@ -1,0 +1,98 @@
+import math
+
+import numpy as np
+import pytest
+
+from app.services import forecast as fc
+
+
+def random_walk_prices(n=500, sigma=0.015, seed=7):
+    rng = np.random.default_rng(seed)
+    return list(100 * np.exp(np.cumsum(rng.normal(0, sigma, n))))
+
+
+def timestamps(n):
+    import pandas as pd
+
+    return [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2024-01-01", periods=n)]
+
+
+def test_ewma_variance_matches_the_recursion():
+    returns = np.array([0.01, -0.02, 0.015, 0.0] * 10)
+    seed = np.var(returns[: fc.EWMA_SEED_RETURNS], ddof=1)
+    expected = []
+    v = seed
+    for r in returns:
+        v = 0.94 * v + 0.06 * r * r
+        expected.append(v)
+    assert np.allclose(fc.ewma_variance(returns), expected)
+
+
+def test_ranges_widen_with_the_square_root_of_time():
+    log_prices = np.log(random_walk_prices(300))
+    forecast = fc.random_walk_forecast(log_prices, 5)
+    assert forecast.std[3] == pytest.approx(forecast.std[0] * 2)
+    assert np.all(forecast.mean == log_prices[-1])
+
+
+def test_interval_score():
+    assert fc.interval_score(90, 110, 100) == 20
+    assert fc.interval_score(90, 110, 85) == pytest.approx(20 + 10 * 5)
+    assert fc.interval_score(90, 110, 112) == pytest.approx(20 + 10 * 2)
+
+
+def test_insufficient_history():
+    result = fc.compute_forecast([100.0] * 100, timestamps(100))
+    assert result["status"] == "insufficient_data"
+
+
+@pytest.fixture(scope="module")
+def simulated_forecast():
+    prices = random_walk_prices()
+    return prices, fc.compute_forecast(prices, timestamps(len(prices)), horizon=5)
+
+
+def test_backtest_on_a_random_walk_is_close_to_nominal(simulated_forecast):
+    _, result = simulated_forecast
+    assert result["status"] == "success"
+    backtest = result["backtest"]
+    assert backtest["origins"] == 500 - 5 - (fc.TRAIN_BARS - 1)
+    assert backtest["independent_windows"] == backtest["origins"] // 5
+    assert set(backtest["models"]) == {"random_walk", "ewma", "arima"}
+    # On data that really is a Gaussian random walk, the 80% range should hold about 80% of the time.
+    # Overlapping windows make this noisy, so the tolerance is wide.
+    assert 0.65 <= backtest["models"]["random_walk"]["coverage_80"] <= 0.95
+    assert backtest["models"]["arima"]["order"] in [list(o) for o in fc.ARIMA_ORDERS]
+
+
+def test_live_bands_are_ordered_and_dated_on_weekdays(simulated_forecast):
+    prices, result = simulated_forecast
+    assert result["model"] == min(result["backtest"]["models"], key=lambda m: result["backtest"]["models"][m]["interval_score"])
+    assert result["last_close"] == pytest.approx(prices[-1], rel=1e-6)
+    bands = result["bands"]
+    assert len(bands) == 5
+    for band in bands:
+        assert band["p10"] < band["p25"] < band["p75"] < band["p90"]
+    assert bands[-1]["p90"] - bands[-1]["p10"] > bands[0]["p90"] - bands[0]["p10"]
+    import pandas as pd
+
+    assert all(pd.Timestamp(b["date"]).weekday() < 5 for b in bands)
+    assert bands[0]["date"] > result["as_of"]
+
+
+def test_arima_failure_keeps_the_other_models(monkeypatch):
+    class Broken:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("no fit")
+
+    monkeypatch.setattr(fc, "ArimaModel", Broken)
+    prices = random_walk_prices(320)
+    result = fc.compute_forecast(prices, timestamps(320))
+    assert set(result["backtest"]["models"]) == {"random_walk", "ewma"}
+
+
+def test_interval_helper_uses_log_normal_bounds():
+    forecast = fc.Forecast(mean=np.array([math.log(100)]), std=np.array([0.1]))
+    low, high = fc.interval(forecast, fc.Z_80, 1)
+    assert low == pytest.approx(100 * math.exp(-0.1 * fc.Z_80))
+    assert high == pytest.approx(100 * math.exp(0.1 * fc.Z_80))

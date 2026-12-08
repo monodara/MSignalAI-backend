@@ -1,11 +1,12 @@
 # backend/app/services/stock_state_service.py
 import logging
 import asyncio
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from fastapi import HTTPException
 
 from app.cache.single_flight import single_flight
-from app.schemas.stock_state import StockState, TechnicalState, FundamentalState, NewsState, FundamentalStateItem
+from app.schemas.stock_state import StockState, TechnicalState, FundamentalState, NewsState, FundamentalStateItem, OutlookState
+from app.services.outlook_service import get_outlook_state
 from app.services.macd_service import get_macd_data_service
 from app.services.rsi_service import get_rsi_data_service
 from app.services.bollinger_service import get_bollinger_data_service
@@ -52,20 +53,31 @@ async def _load_news_state(symbol: str) -> NewsState:
     return get_news_state(news_data)
 
 
+async def _load_outlook(symbol: str, timeframe: str) -> Optional[OutlookState]:
+    # The 5-day range and signal history are built from daily bars only.
+    if timeframe != "1day":
+        return None
+    return await get_outlook_state(symbol)
+
+
 async def _build_stock_state(symbol: str, timeframe: str) -> StockState:
-    # Fundamentals, technicals and news come from independent providers, so load them in parallel.
+    # Fundamentals, technicals, news and the outlook are independent, so load them in parallel.
     # return_exceptions=True lets every branch finish, so no failure is left unobserved.
-    fundamental, technical, news = await asyncio.gather(
+    fundamental, technical, news, outlook = await asyncio.gather(
         _load_fundamental_state(symbol),
         _load_technical_state(symbol, timeframe),
         _load_news_state(symbol),
+        _load_outlook(symbol, timeframe),
         return_exceptions=True,
     )
 
-    # Fundamentals and technicals are required; news already handles its own errors.
+    # Fundamentals and technicals are required; news and the outlook handle their own errors.
     for result in (fundamental, technical, news):
         if isinstance(result, BaseException):
             raise result
+    if isinstance(outlook, BaseException):
+        logger.warning(f"Stock state: continuing without outlook for {symbol}: {outlook}")
+        outlook = None
 
     return StockState(
         symbol=symbol,
@@ -73,6 +85,7 @@ async def _build_stock_state(symbol: str, timeframe: str) -> StockState:
         technical_state=technical,
         fundamental_state=fundamental,
         news_state=news,
+        outlook=outlook,
     )
 
 

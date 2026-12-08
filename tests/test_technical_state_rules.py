@@ -20,7 +20,12 @@ def macd(macd_value=0.5, signal_value=0.3, crossovers=None, divergences=None):
 
 
 def rsi(value=55.0, bullish=None, bearish=None):
-    return {"status": "success", "rsi": [value] * 20, "divergences": {"bullish": bullish or [], "bearish": bearish or []}}
+    return {
+        "status": "success",
+        "rsi": [value] * 20,
+        "timestamps": TIMESTAMPS,
+        "divergences": {"bullish": bullish or [], "bearish": bearish or []},
+    }
 
 
 def bollinger(bandwidth=0.05, squeeze=None, walking=None):
@@ -64,7 +69,9 @@ def test_macd_insufficient_data():
 def test_rsi_levels_and_divergences():
     assert assess_rsi_state(rsi(75))["rsi_status"] == "overbought"
     assert assess_rsi_state(rsi(25))["rsi_status"] == "oversold"
-    result = assess_rsi_state(rsi(50, bearish=[{}]))
+    recent = {"price_end": {"time": TIMESTAMPS[-2]}}
+    old = {"price_end": {"time": TIMESTAMPS[0]}}
+    result = assess_rsi_state(rsi(50, bearish=[recent], bullish=[old]))
     assert result == {"rsi_status": "neutral", "divergences": ["bearish_rsi_divergence"]}
 
 

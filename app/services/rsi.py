@@ -108,5 +108,47 @@ def detect_rsi_divergences(
                                 "rsi_end": {"time": timestamps[rsi_t2_idx], "value": rsi_series[rsi_t2_idx]},
                             })
     
-    logger.info(f"Divergences: Detected {len(divergences['bullish'])} bullish and {len(divergences['bearish'])} bearish RSI divergences.")
+    logger.debug(f"Divergences: Detected {len(divergences['bullish'])} bullish and {len(divergences['bearish'])} bearish RSI divergences.")
     return divergences
+
+
+def detect_rsi_divergence_events(
+    price_data: List[float],
+    rsi_data: List[Optional[float]],
+    timestamps: List[str],
+    lookback: int = 60,
+    min_bars: int = 30,
+) -> List[Dict[str, Any]]:
+    """
+    Finds RSI divergences over the whole history, each dated on the first day it could be detected.
+
+    detect_rsi_divergences looks at peaks found with scipy's find_peaks, whose results depend on
+    later prices, so running it once over the full history would date divergences with hindsight.
+    Instead it is replayed on every prefix of the history (only data up to day t), and a divergence
+    becomes an event on the first day t it appears. A divergence is identified by its type and the
+    date of its second price extreme, so the same pattern is counted once.
+
+    Returns events sorted by confirmation day:
+    {"type": "bullish" | "bearish", "confirmed_index": t, "confirmed_time": ..., "price_end_time": ...}
+    """
+    if len(price_data) != len(rsi_data) or len(price_data) != len(timestamps):
+        logger.warning("RSI divergence events: Input arrays must have the same length.")
+        return []
+
+    seen = set()
+    events: List[Dict[str, Any]] = []
+    for t in range(min_bars - 1, len(price_data)):
+        found = detect_rsi_divergences(price_data[: t + 1], rsi_data[: t + 1], timestamps[: t + 1], lookback=lookback)
+        for kind in ("bullish", "bearish"):
+            for divergence in found[kind]:
+                key = (kind, divergence["price_end"]["time"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                events.append({
+                    "type": kind,
+                    "confirmed_index": t,
+                    "confirmed_time": timestamps[t],
+                    "price_end_time": divergence["price_end"]["time"],
+                })
+    return events

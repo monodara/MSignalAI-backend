@@ -11,8 +11,23 @@ from app.config.settings import MARKET_ETFS
 
 logger = logging.getLogger(__name__)
 
+# Daily data covers about two years, which the 5-day range backtest and the signal history stats
+# need. Twelve Data charges one credit per request regardless of size. Intraday stays smaller.
+DAILY_OUTPUTSIZE = 500
+INTRADAY_OUTPUTSIZE = 200
+
+
+def price_outputsize(interval: str) -> int:
+    return DAILY_OUTPUTSIZE if interval == "1day" else INTRADAY_OUTPUTSIZE
+
+
+def price_cache_key(symbol: str, interval: str) -> str:
+    # v2: daily series grew from 200 to 500 bars.
+    return f"price:v2:{symbol}:{interval}"
+
+
 async def get_stock_price_service(symbol: str, interval: str = "1day"):
-    cache_key = f"price:{symbol}:{interval}"
+    cache_key = price_cache_key(symbol, interval)
     cached_data = get_cached_data(cache_key)
     if cached_data:
         return cached_data
@@ -23,14 +38,14 @@ async def get_stock_price_service(symbol: str, interval: str = "1day"):
 
 
 async def _load_stock_price(symbol: str, interval: str = "1day"):
-    cache_key = f"price:{symbol}:{interval}"
+    cache_key = price_cache_key(symbol, interval)
     cached_data = get_cached_data(cache_key)
     if cached_data:
         return cached_data
 
     try:
         # Fetch historical data
-        data = await fetch_time_series(symbol, interval, outputsize=200)  # outputsize 根据 MACD 等指标需求
+        data = await fetch_time_series(symbol, interval, outputsize=price_outputsize(interval))
 
         if not data or not data.get("values"):
             raise HTTPException(status_code=502, detail="Failed to fetch price data: No values returned from data provider.")

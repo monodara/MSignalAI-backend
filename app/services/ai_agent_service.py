@@ -13,8 +13,20 @@ from app.cache.redis_cache import get_cached_data, set_cached_data # Import cach
 
 logger = logging.getLogger(__name__)
 
+OUTLOOK_INSTRUCTIONS = (
+    "The `outlook` field holds historical statistics from daily data, not predictions. "
+    "Write `outlook_summary` from it in 2-3 sentences: state the 80% range for the horizon in percent "
+    "together with how often that range held in the backtest, and for each active signal compare how often "
+    "the price rose afterwards with the base rate, always giving the number of occurrences. "
+    "Call a difference not statistically significant when p_value is 0.05 or higher or occurrences are too few. "
+    "Never turn these numbers into a price target, a forecast of direction or a recommendation. "
+    "If `outlook` is null, set `outlook_summary` to an empty string."
+)
+
+
 def analysis_cache_key(symbol: str, timeframe: str) -> str:
-    return f"ai_analysis:{symbol}:{timeframe}"
+    # v2: analyses include the outlook (5-day range and signal history).
+    return f"ai_analysis:v2:{symbol}:{timeframe}"
 
 
 def get_cached_analysis(symbol: str, timeframe: str = "1day") -> Optional[Dict[str, Any]]:
@@ -52,15 +64,17 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
             },
             "technical_summary": {"type": "STRING"},
             "fundamental_summary": {"type": "STRING"},
+            "outlook_summary": {"type": "STRING"},
             "risk_factors": {"type": "ARRAY", "items": {"type": "STRING"}}
         },
-        "required": ["overall_bias", "technical_summary", "fundamental_summary", "risk_factors"]
+        "required": ["overall_bias", "technical_summary", "fundamental_summary", "outlook_summary", "risk_factors"]
     }
 
     # Construct a detailed prompt for the Gemini model
     user_content: List[Any] = [
         "You are an expert financial analyst AI. Your task is to analyze the provided stock's state across technical, fundamental, and news aspects, and generate a concise, structured analysis.",
         f"Here is the stock's current state:\n{stock_state.model_dump_json(indent=2)}",
+        OUTLOOK_INSTRUCTIONS,
         "Based on this information, provide an analysis in the following JSON format:"
     ]
 

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
+from app.services.outlook_service import get_forecast_service, get_signal_stats_service
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.services.price_service import get_stock_price_service, summarize_daily_prices
 from app.services.macd_service import get_macd_data_service
@@ -39,6 +40,23 @@ async def get_stock_quote(symbol: str):
     """
     price_payload = await get_stock_price_service(symbol, "1day")
     return summarize_daily_prices(symbol, price_payload)
+
+@router.get("/stock/{symbol}/forecast")
+async def get_forecast(symbol: str, horizon: int = Query(5, ge=1, le=10, description="Trading days ahead")):
+    """
+    Expected price range for the next trading days (daily data), from the model with the best
+    walk-forward backtest among random walk, EWMA volatility and ARIMA. A statistical range, not a
+    price target.
+    """
+    return await get_forecast_service(symbol, horizon)
+
+@router.get("/stock/{symbol}/signal_stats")
+async def get_signal_stats(symbol: str, horizon: int = Query(5, ge=1, le=10, description="Trading days ahead")):
+    """
+    What the stock's price did over the next trading days after past occurrences of each signal,
+    compared with the base rate over all days (daily data).
+    """
+    return await get_signal_stats_service(symbol, horizon)
 
 @router.get("/stock/{symbol}/state")
 async def get_stock_state(symbol: str, timeframe: str = "1day"):

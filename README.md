@@ -23,6 +23,31 @@ Gemini to explain them.
 - Classifies news into structured events with Gemini and drops articles unrelated to the company.
 - Generates an AI analysis from the `StockState` using a fixed JSON schema.
 - Runs a LangChain chat agent whose tools are ticker search, the stock state and the analysis.
+- Estimates a 5-day price range and backtests it, and computes what happened after past signals
+  (see below).
+
+## 5-day range and signal history
+
+Both use about two years (500 bars) of daily prices.
+
+**Expected range** (`forecast.py`). Three models give 50% and 80% ranges for the next trading days:
+a random walk with constant volatility, EWMA (RiskMetrics) volatility, and ARIMA on log prices as a
+benchmark. Each model is backtested walk-forward from bar 250 onward, so at every starting day it only
+sees earlier prices. They are compared on coverage (how often the actual close fell inside the range)
+and on the 80% interval score, which penalizes both width and misses. The model with the best score
+draws the live range. Consecutive 5-day windows overlap, so the number of independent checks
+(about 49) is reported next to the coverage.
+
+**Signal history** (`signal_stats.py`). For each signal type (MACD crossovers and zero crosses, RSI
+zones, MACD and RSI divergences, Bollinger Band events), the forward 5-day returns after past
+occurrences are compared with the base rate over all days, using a binomial test. Each event is
+dated on the first day it could have been known:
+- MACD divergences need 5 later bars to confirm the price extreme, so they are dated 5 bars later.
+- RSI divergences are found by replaying the detector on every prefix of the history.
+- Signals with fewer than 8 occurrences are not evaluated.
+
+Both results are passed to the AI analysis with instructions to report sample sizes and
+significance, and never to turn them into price targets.
 
 ## API
 
@@ -39,6 +64,8 @@ Interactive docs are served at `/docs`.
 | GET | `/stock/{symbol}/fundamental` | Statements, calculated metrics and fundamental state |
 | GET | `/stock/{symbol}/news?time_range_days=` | News events classified by AI |
 | GET | `/stock/{symbol}/state?timeframe=` | Rule-based state the AI analysis is based on |
+| GET | `/stock/{symbol}/forecast?horizon=5` | Expected 50% / 80% price range for the next trading days, with a backtest of three models |
+| GET | `/stock/{symbol}/signal_stats?horizon=5` | Forward returns after past occurrences of each signal, next to the base rate |
 | GET | `/agent/analyze?symbol=&timeframe=` | AI analysis, cached for an hour |
 | GET | `/agent/cached_analysis?symbols=A,B` | Cached analyses only; never calls the model |
 | POST | `/chat/send_message` | Chat. JSON body: `user_message`, `session_id`, optional `history` |

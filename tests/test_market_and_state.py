@@ -166,6 +166,7 @@ def test_analysis_falls_back_when_the_analysis_model_quota_is_used_up(monkeypatc
 
 
 def test_cached_analysis_endpoint_never_generates():
-    set_cached_data("ai_analysis:AAPL:1day", {"overall_bias": "Bullish", "generated_at": "2026-12-08T10:00:00+00:00"}, ex=60)
+    set_cached_data(agent.analysis_cache_key("AAPL", "1day"),
+                    {"overall_bias": "Bullish", "generated_at": "2026-12-08T10:00:00+00:00"}, ex=60)
     response = TestClient(app).get("/agent/cached_analysis", params={"symbols": "AAPL, MSFT"})
     assert response.json() == {"AAPL": {"overall_bias": "Bullish", "generated_at": "2026-12-08T10:00:00+00:00"}}

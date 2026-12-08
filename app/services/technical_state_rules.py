@@ -99,13 +99,14 @@ def assess_rsi_state(rsi_data: Dict[str, Any]) -> Dict[str, Any]:
     else:
         rsi_status = "neutral"
 
-    # detect_rsi_divergences already restricts itself to a recent lookback window.
+    # The detector scans the last 60 bars; only divergences whose second price extreme falls in the
+    # same recent window as MACD divergences count as current.
     rsi_divergences = rsi_data.get("divergences", {})
+    recent = _recent_times(rsi_data.get("timestamps", []), RECENT_DIVERGENCE_BARS)
     divergences: List[str] = []
-    if rsi_divergences.get("bullish"):
-        divergences.append("bullish_rsi_divergence")
-    if rsi_divergences.get("bearish"):
-        divergences.append("bearish_rsi_divergence")
+    for kind in ("bullish", "bearish"):
+        if any(d.get("price_end", {}).get("time") in recent for d in rsi_divergences.get(kind, [])):
+            divergences.append(f"{kind}_rsi_divergence")
 
     return {"rsi_status": rsi_status, "divergences": divergences}
 
