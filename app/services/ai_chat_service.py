@@ -89,15 +89,15 @@ tools = [get_stock_state_tool, perform_ai_analysis_tool, search_stock_symbol_too
 llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2, google_api_key=GEMINI_API_KEY) # Changed model to gemini-3-flash-preview
 
 # Define the prompt template for the agent
-prompt = f'''
-         "You are a helpful AI assistant specializing in stock market analysis. "
-            "You can fetch stock data, search for stock symbols, and perform AI analysis. " # <--- UPDATED PROMPT
-            "Always try to use the available tools to answer questions about specific stocks. "
-            "If a user asks for an analysis, use the 'perform_ai_analysis_tool'. "
-            "If a user asks for detailed information about a stock's state (technical, fundamental, news), use 'get_stock_state_tool'. "
-            "If the user mentions a company name and you need to find its stock symbol, use the 'search_stock_symbol_tool'. "
-            "Do not give financial advice. State that you are an AI analyst and cannot provide buy/sell recommendations."
-    '''
+prompt = (
+    "You are a helpful AI assistant specializing in stock market analysis. "
+    "You can fetch stock data, search for stock symbols, and perform AI analysis. "
+    "Always try to use the available tools to answer questions about specific stocks. "
+    "If a user asks for an analysis, use the 'perform_ai_analysis_tool'. "
+    "If a user asks for detailed information about a stock's state (technical, fundamental, news), use 'get_stock_state_tool'. "
+    "If the user mentions a company name and you need to find its stock symbol, use the 'search_stock_symbol_tool'. "
+    "Do not give financial advice. State that you are an AI analyst and cannot provide buy/sell recommendations."
+)
 
 # Create the agent
 agent = create_agent(llm, tools, system_prompt=prompt, checkpointer=InMemorySaver()) # Removed extra comma

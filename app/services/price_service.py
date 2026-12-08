@@ -1,9 +1,12 @@
+import logging
 from fastapi import HTTPException
 from datetime import datetime, timezone
 from app.cache.redis_cache import get_cached_data, set_cached_data
 from app.database.crud import insert_stock_data
 from app.services.twelve_data import fetch_time_series, search_symbols
 from app.config.settings import MARKET_ETFS
+
+logger = logging.getLogger(__name__)
 
 async def get_stock_price_service(symbol: str, interval: str = "1day"):
     cache_key = f"price:{symbol}:{interval}"
@@ -53,7 +56,7 @@ async def get_stock_price_service(symbol: str, interval: str = "1day"):
                 "volume": volumes,
             }
         }
-        print(f"Price Service: Successfully processed {len(timestamps)} data points for {symbol}-{interval}.")
+        logger.info(f"Price Service: Successfully processed {len(timestamps)} data points for {symbol}-{interval}.")
 
         # Store into database
         rows = [
@@ -75,19 +78,19 @@ async def get_stock_price_service(symbol: str, interval: str = "1day"):
         )
     ]
         await insert_stock_data(symbol, interval, rows)
-        print(f"Price Service: Stored data for {symbol}-{interval} in DB.")
+        logger.info(f"Price Service: Stored data for {symbol}-{interval} in DB.")
 
         # Store into Redis
         ttl = 86400 if interval == "1day" else 300  # Update everyday / every 5 minutes
         set_cached_data(cache_key, cached_payload, ex=ttl)
-        print(f"Price Service: Cached data for {symbol}-{interval} with TTL {ttl}.")
+        logger.info(f"Price Service: Cached data for {symbol}-{interval} with TTL {ttl}.")
 
         return cached_payload
     except HTTPException:
         # Re-raise HTTPExceptions that were already generated
         raise
     except Exception as e:
-        print(f"Price Service: Unexpected error during processing for {symbol}-{interval}: {e}")
+        logger.error(f"Price Service: Unexpected error during processing for {symbol}-{interval}: {e}")
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred while processing price data: {e}")
 
 async def get_market_etfs_service():
@@ -95,10 +98,10 @@ async def get_market_etfs_service():
     cache_key = "market_etfs:summary"
     cached = get_cached_data(cache_key)
     if cached:
-        print("Market ETFs Service: Cache hit.")
+        logger.debug("Market ETFs Service: Cache hit.")
         return cached
 
-    print("Market ETFs Service: Cache miss. Fetching ETF data...")
+    logger.debug("Market ETFs Service: Cache miss. Fetching ETF data...")
     result = {}
 
     for symbol in etf_symbols:
@@ -122,16 +125,16 @@ async def get_market_etfs_service():
                 "datetime": data["timestamps"][idx],
                 "currency": meta.get("currency"),
             }
-            print(f"Market ETFs Service: Fetched data for ETF {symbol}.")
+            logger.info(f"Market ETFs Service: Fetched data for ETF {symbol}.")
         except HTTPException as e:
-            print(f"Market ETFs Service: Failed to fetch data for ETF {symbol}: {e.detail}")
+            logger.warning(f"Market ETFs Service: Failed to fetch data for ETF {symbol}: {e.detail}")
             result[symbol] = {
                 "symbol": symbol,
                 "name": MARKET_ETFS[symbol],
                 "error": e.detail,
             }
         except Exception as e:
-            print(f"Market ETFs Service: Unexpected error for ETF {symbol}: {e}")
+            logger.error(f"Market ETFs Service: Unexpected error for ETF {symbol}: {e}")
             result[symbol] = {
                 "symbol": symbol,
                 "name": MARKET_ETFS[symbol],
@@ -140,7 +143,7 @@ async def get_market_etfs_service():
 
 
     set_cached_data(cache_key, result, ex=300)
-    print("Market ETFs Service: Cached market ETFs summary.")
+    logger.info("Market ETFs Service: Cached market ETFs summary.")
     return result
 
 
@@ -150,12 +153,12 @@ async def search_stock_service(keyword: str):
     cache_key = f"search_stock:{keyword}"
     cached_data = get_cached_data(cache_key)
     if cached_data:
-        print(f"Search Service: Cache hit for {keyword}")
+        logger.debug(f"Search Service: Cache hit for {keyword}")
         return cached_data
 
-    print(f"Search Service: Cache miss for {keyword}. Searching symbols...")
+    logger.debug(f"Search Service: Cache miss for {keyword}. Searching symbols...")
     data = await search_symbols(keyword)
     
     set_cached_data(cache_key, data, ex=3600) # Cache for 1 hour
-    print(f"Search Service: Cached search results for {keyword}.")
+    logger.info(f"Search Service: Cached search results for {keyword}.")
     return data

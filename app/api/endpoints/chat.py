@@ -1,30 +1,40 @@
 # backend/app/api/endpoints/chat.py
 from fastapi import APIRouter, HTTPException, Query
-from typing import Dict, Any, List
+from typing import Dict, Any, Optional
 import logging
 
-from app.services.ai_chat_service import handle_chat_message # Will create this service
-# from app.schemas.chat import ChatRequest # No longer needed
+from app.services.ai_chat_service import handle_chat_message
+from app.schemas.chat import SendMessageRequest
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-@router.post("/send_message") # Keep as POST for potential future body content
+@router.post("/send_message")
 async def send_message(
-    user_message: str = Query(..., description="The user's message to the AI agent."),
-    session_id: str = Query("default_session", description="Unique identifier for the chat session.")
+    body: Optional[SendMessageRequest] = None,
+    # Deprecated: query parameters are still accepted so older frontend builds keep working.
+    user_message: Optional[str] = Query(None, description="Deprecated. Send `user_message` in the JSON body instead."),
+    session_id: Optional[str] = Query(None, description="Deprecated. Send `session_id` in the JSON body instead."),
 ) -> Dict[str, Any]:
     """
     Receives a user message and returns an AI agent's response.
+    The message is read from the JSON body; query parameters are a deprecated fallback.
     """
-    logger.info(f"Received user message for session {session_id}: {user_message}")
-    
+    message = body.user_message if body else user_message
+    session = (body.session_id if body else None) or session_id or "default_session"
+
+    if not message or not message.strip():
+        raise HTTPException(status_code=422, detail="user_message is required.")
+
+    # Do not log the message content, only its size.
+    logger.info(f"Received user message for session {session} ({len(message)} chars)")
+
     try:
-        ai_response = await handle_chat_message(user_message, session_id)
+        ai_response = await handle_chat_message(message, session)
         return {"response": ai_response}
-    except HTTPException as e:
-        raise e
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error handling chat message for session {session_id}: {e}")
+        logger.error(f"Error handling chat message for session {session}: {e}")
         raise HTTPException(status_code=500, detail="An unexpected error occurred while processing your message.")

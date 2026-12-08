@@ -1,4 +1,5 @@
 # backend/app/services/rsi_service.py
+import logging
 from datetime import datetime, timezone
 from fastapi import HTTPException
 
@@ -7,6 +8,7 @@ from app.services.rsi import calculate_rsi, detect_rsi_divergences
 from app.services.price_service import get_stock_price_service
 from typing import Dict, Any
 
+logger = logging.getLogger(__name__)
 
 async def get_rsi_data_service(symbol: str, interval: str = "1day", period: int = 14) -> Dict[str, Any]:
     """
@@ -15,10 +17,10 @@ async def get_rsi_data_service(symbol: str, interval: str = "1day", period: int 
     cache_key = f"tech:{symbol}:{interval}:rsi_with_divergence:{period}"
     cached_data = get_cached_data(cache_key)
     if cached_data:
-        print(f"RSI Service: Cache hit for {symbol}-{interval}-{period}")
+        logger.debug(f"RSI Service: Cache hit for {symbol}-{interval}-{period}")
         return cached_data
 
-    print(f"RSI Service: Cache miss for {symbol}-{interval}-{period}. Fetching price data...")
+    logger.debug(f"RSI Service: Cache miss for {symbol}-{interval}-{period}. Fetching price data...")
     price_data = await get_stock_price_service(symbol, interval)
     if not price_data or not price_data.get("data") or not price_data["data"].get("close"):
         raise HTTPException(status_code=400, detail="No price data available for RSI calculation")
@@ -75,6 +77,6 @@ async def get_rsi_data_service(symbol: str, interval: str = "1day", period: int 
     }
     
     set_cached_data(cache_key, payload, ex=300)
-    print(f"RSI Service: Cached RSI and divergence data for {symbol}-{interval}-{period}.")
+    logger.info(f"RSI Service: Cached RSI and divergence data for {symbol}-{interval}-{period}.")
 
     return payload

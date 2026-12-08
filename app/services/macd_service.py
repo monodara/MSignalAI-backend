@@ -1,4 +1,5 @@
 # backend/app/services/macd_service.py
+import logging
 from datetime import datetime, timezone
 from fastapi import HTTPException
 
@@ -7,6 +8,7 @@ from app.services.macd import calculate_macd, process_macd_histogram_colors, det
 from app.services.price_service import get_stock_price_service
 from typing import List, Dict, Any
 
+logger = logging.getLogger(__name__)
 
 async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str, Any]:
     """
@@ -17,25 +19,25 @@ async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str
     cache_key = f"tech:{symbol}:{interval}:macd_full" # Changed cache key to reflect full data
     cached_data = get_cached_data(cache_key)
     if cached_data:
-        print(f"MACD Service: Cache hit for {symbol}-{interval}")
+        logger.debug(f"MACD Service: Cache hit for {symbol}-{interval}")
         return cached_data
 
-    print(f"MACD Service: Cache miss for {symbol}-{interval}. Fetching price data...")
+    logger.debug(f"MACD Service: Cache miss for {symbol}-{interval}. Fetching price data...")
     # 1️⃣ 从 Price Service 获取历史价格
     price_data = await get_stock_price_service(symbol, interval)
     if not price_data or not price_data.get("data") or not price_data["data"].get("close"):
-        print(f"MACD Service: No price data from price_service for {symbol}-{interval}")
+        logger.warning(f"MACD Service: No price data from price_service for {symbol}-{interval}")
         raise HTTPException(status_code=400, detail="No price data available for MACD calculation")
 
     close_prices: List[float] = price_data["data"]["close"]
     timestamps: List[str] = price_data["data"]["timestamps"]
-    print(f"MACD Service: Received {len(close_prices)} close prices from price_service.")
+    logger.info(f"MACD Service: Received {len(close_prices)} close prices from price_service.")
 
     # 2️⃣ 计算 MACD 原始数据
     macd_raw_results = calculate_macd(close_prices, timestamps)
     
     if macd_raw_results.get("status") == "insufficient_data":
-        print(f"MACD Service: Insufficient data for MACD calculation: {macd_raw_results.get('message')}")
+        logger.warning(f"MACD Service: Insufficient data for MACD calculation: {macd_raw_results.get('message')}")
         return {
             "symbol": symbol,
             "interval": interval,
@@ -49,7 +51,7 @@ async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str
             "message": macd_raw_results.get("message", "Not enough data for MACD calculation.")
         }
     elif "error" in macd_raw_results: # Fallback for unexpected errors
-        print(f"MACD Service: Error in MACD calculation: {macd_raw_results['error']}")
+        logger.warning(f"MACD Service: Error in MACD calculation: {macd_raw_results['error']}")
         raise HTTPException(status_code=400, detail=macd_raw_results["error"])
 
 
@@ -57,15 +59,15 @@ async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str
     signal_line = macd_raw_results["signal_line"]
     macd_histogram = macd_raw_results["macd_histogram"]
     macd_timestamps = macd_raw_results["timestamps"]
-    print(f"MACD Service: MACD raw results have {len(macd_line)} data points.")
+    logger.info(f"MACD Service: MACD raw results have {len(macd_line)} data points.")
 
     # 3️⃣ 处理 MACD 柱状图颜色
     processed_histogram = process_macd_histogram_colors(macd_histogram, macd_timestamps)
-    print(f"MACD Service: Processed histogram with {len(processed_histogram)} items.")
+    logger.info(f"MACD Service: Processed histogram with {len(processed_histogram)} items.")
 
     # 4️⃣ 检测 MACD 交叉点
     crossover_markers = detect_macd_crossovers(macd_line, signal_line, macd_timestamps)
-    print(f"MACD Service: Detected {len(crossover_markers)} crossover markers.")
+    logger.info(f"MACD Service: Detected {len(crossover_markers)} crossover markers.")
 
     # 5️⃣ 检测 MACD 背离
     # Align price_close_data with macd_timestamps
@@ -90,20 +92,20 @@ async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str
         # Ensure aligned_price_close_data has the same length as macd_line for divergence calculation
         # This is crucial for index-based comparison in find_local_extremum
         if len(aligned_price_close_data) != len(macd_line):
-            print(f"MACD Service: Mismatch in aligned price data length ({len(aligned_price_close_data)}) and MACD line length ({len(macd_line)}). Truncating.")
+            logger.info(f"MACD Service: Mismatch in aligned price data length ({len(aligned_price_close_data)}) and MACD line length ({len(macd_line)}). Truncating.")
             min_len = min(len(aligned_price_close_data), len(macd_line))
             aligned_price_close_data = aligned_price_close_data[:min_len]
             aligned_original_timestamps = aligned_original_timestamps[:min_len]
             # macd_line and macd_timestamps are already truncated by calculate_macd if needed
             # No need to truncate here again unless there's a mismatch after calculate_macd
     else: # If macd_timestamps is empty, then no MACD data was calculated
-        print("MACD Service: MACD timestamps are empty, skipping divergence calculation.")
+        logger.info("MACD Service: MACD timestamps are empty, skipping divergence calculation.")
         aligned_price_close_data = []
         aligned_original_timestamps = []
 
 
     divergence_markers = detect_macd_divergences(aligned_price_close_data, macd_line, aligned_original_timestamps)
-    print(f"MACD Service: Detected {len(divergence_markers)} divergence markers.")
+    logger.info(f"MACD Service: Detected {len(divergence_markers)} divergence markers.")
 
     # 6️⃣ 缓存到 Redis
     cache_payload = {
@@ -119,6 +121,6 @@ async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str
         "last_updated": datetime.now(timezone.utc).isoformat(),
     }
     set_cached_data(cache_key, cache_payload, ex=300)  # 缓存 5 分钟
-    print(f"MACD Service: Cached MACD data for {symbol}-{interval}.")
+    logger.info(f"MACD Service: Cached MACD data for {symbol}-{interval}.")
 
     return cache_payload

@@ -85,5 +85,5 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
             return None
 
     except Exception as e:
-        logger.error(f"Error analyzing stock with Gemini for {stock_state.symbol}: {e}")
+        logger.error(f"Error analyzing stock with Gemini for {symbol}: {e}")
         return None

@@ -1,19 +1,20 @@
 import redis
 import json
 from typing import Any, Dict, Optional, cast
-from app.config.settings import REDIS_HOST, REDIS_PORT, REDIS_DB, REDIS_PASSWORD
+from app.config.settings import REDIS_URL, REDIS_HOST, REDIS_PORT, REDIS_DB, REDIS_PASSWORD
 
-redis_kwargs = {
-    "host": REDIS_HOST,
-    "port": REDIS_PORT,
-    "db": REDIS_DB,
-    "decode_responses": True
-}
-
-if REDIS_PASSWORD:
-    redis_kwargs["password"] = REDIS_PASSWORD
-
-redis_client = redis.Redis(**redis_kwargs)
+if REDIS_URL:
+    redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+else:
+    redis_kwargs: Dict[str, Any] = {
+        "host": REDIS_HOST,
+        "port": REDIS_PORT,
+        "db": REDIS_DB,
+        "decode_responses": True
+    }
+    if REDIS_PASSWORD:
+        redis_kwargs["password"] = REDIS_PASSWORD
+    redis_client = redis.Redis(**redis_kwargs)
 
 def get_cached_data(key: str) -> Optional[Dict[str, Any]]:
     """

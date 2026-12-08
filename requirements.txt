@@ -24,6 +24,8 @@ pandas
 numpy
 scipy
 langchain
+langchain-core
+langgraph
 langchain-google-genai
 google-genai
 langchain-community

@@ -6,151 +6,168 @@ from app.schemas.stock_state import TechnicalState
 
 logger = logging.getLogger(__name__)
 
+# Number of most recent bars in which a signal still counts as "current".
+RECENT_SIGNAL_BARS = 5
+# Divergence markers are only confirmed several bars after the extremum, so use a wider window.
+RECENT_DIVERGENCE_BARS = 10
+
+
+def _recent_times(timestamps: List[str], bars: int) -> set:
+    """Returns the set of the last `bars` timestamps."""
+    return set(timestamps[-bars:]) if timestamps else set()
+
+
+def _recent_markers(markers: List[Dict[str, Any]], timestamps: List[str], bars: int) -> List[Dict[str, Any]]:
+    """Filters markers down to those that occurred within the last `bars` bars."""
+    recent = _recent_times(timestamps, bars)
+    return [m for m in markers if m.get("time") in recent]
+
+
 def assess_macd_state(macd_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Assesses the MACD state based on MACD line, signal line, and histogram.
+    Assesses the MACD state based on MACD line, signal line, and recent crossovers/divergences.
+    Returns macd_status (e.g. "bullish_above_zero", "bearish_crossover_below_zero"),
+    the direction of a recent crossover (or None) and recent divergences.
     """
-    macd_status = "unknown"
-    divergences: List[str] = []
-
     if macd_data.get("status") != "success" or not macd_data.get("macd_line"):
-        return {"macd_status": "insufficient_data", "divergences": []}
+        return {"macd_status": "insufficient_data", "recent_crossover": None, "divergences": []}
 
     macd_line = macd_data["macd_line"]
     signal_line = macd_data["signal_line"]
-    histogram = macd_data["histogram_data"]
-    crossovers = macd_data.get("crossover_markers", [])
-    macd_divergences = macd_data.get("divergence_markers", [])
+    timestamps = macd_data.get("timestamps", [])
 
-    # Latest MACD and Signal values
-    latest_macd = macd_line[-1] if macd_line else None
-    latest_signal = signal_line[-1] if signal_line else None
-    latest_histogram = histogram[-1] if histogram else None
+    latest_macd = macd_line[-1]
+    latest_signal = signal_line[-1]
 
-    if latest_macd is not None and latest_signal is not None:
-        if latest_macd > latest_signal:
-            macd_status = "bullish"
-        elif latest_macd < latest_signal:
-            macd_status = "bearish"
-        else:
-            macd_status = "neutral" # MACD and Signal are equal
+    if latest_macd is None or latest_signal is None:
+        return {"macd_status": "insufficient_data", "recent_crossover": None, "divergences": []}
 
-    # Check for recent crossovers
-    if crossovers:
-        latest_crossover = crossovers[-1]
-        # More robust logic needed to check if crossover is truly recent
-        if "Bullish Crossover" in latest_crossover.get("text", ""):
-            macd_status = "bullish_crossover"
-        elif "Bearish Crossover" in latest_crossover.get("text", ""):
-            macd_status = "bearish_crossover"
+    if latest_macd > latest_signal:
+        macd_status = "bullish"
+    elif latest_macd < latest_signal:
+        macd_status = "bearish"
+    else:
+        macd_status = "neutral"
 
-    # Check for MACD position relative to zero
-    if latest_macd is not None:
-        if latest_macd > 0:
-            macd_status += "_above_zero" if macd_status != "unknown" else "above_zero"
-        elif latest_macd < 0:
-            macd_status += "_below_zero" if macd_status != "unknown" else "below_zero"
+    # Only a crossover within the last few bars is considered current.
+    recent_crossover: Optional[str] = None
+    recent_crossovers = _recent_markers(macd_data.get("crossover_markers", []), timestamps, RECENT_SIGNAL_BARS)
+    if recent_crossovers:
+        text = recent_crossovers[-1].get("text", "")
+        if "Bullish Crossover" in text:
+            recent_crossover = "bullish"
+        elif "Bearish Crossover" in text:
+            recent_crossover = "bearish"
+        if recent_crossover:
+            macd_status = f"{recent_crossover}_crossover"
 
-    # Add divergences
-    for div in macd_divergences:
-        if "Bullish Divergence" in div.get("text", ""):
+    # Position relative to the zero line
+    if latest_macd > 0:
+        macd_status += "_above_zero"
+    elif latest_macd < 0:
+        macd_status += "_below_zero"
+
+    divergences: List[str] = []
+    for div in _recent_markers(macd_data.get("divergence_markers", []), timestamps, RECENT_DIVERGENCE_BARS):
+        text = div.get("text", "")
+        if "Bullish Divergence" in text:
             divergences.append("bullish_macd_divergence")
-        elif "Bearish Divergence" in div.get("text", ""):
+        elif "Bearish Divergence" in text:
             divergences.append("bearish_macd_divergence")
 
-    return {"macd_status": macd_status, "divergences": divergences}
+    return {
+        "macd_status": macd_status,
+        "recent_crossover": recent_crossover,
+        "divergences": sorted(set(divergences)),
+    }
+
 
 def assess_rsi_state(rsi_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Assesses the RSI state based on RSI values and divergences.
+    Assesses the RSI state based on the latest RSI value and divergences.
     """
-    rsi_status = "unknown"
-    divergences: List[str] = []
-
     if rsi_data.get("status") != "success" or not rsi_data.get("rsi"):
         return {"rsi_status": "insufficient_data", "divergences": []}
 
-    rsi_values = rsi_data["rsi"]
+    latest_rsi = rsi_data["rsi"][-1]
+    if latest_rsi is None:
+        rsi_status = "unknown"
+    elif latest_rsi > 70:
+        rsi_status = "overbought"
+    elif latest_rsi < 30:
+        rsi_status = "oversold"
+    else:
+        rsi_status = "neutral"
+
+    # detect_rsi_divergences already restricts itself to a recent lookback window.
     rsi_divergences = rsi_data.get("divergences", {})
-
-    latest_rsi = rsi_values[-1] if rsi_values else None
-
-    if latest_rsi is not None:
-        if latest_rsi > 70:
-            rsi_status = "overbought"
-        elif latest_rsi < 30:
-            rsi_status = "oversold"
-        else:
-            rsi_status = "neutral"
-
-    for div in rsi_divergences.get("bullish", []):
+    divergences: List[str] = []
+    if rsi_divergences.get("bullish"):
         divergences.append("bullish_rsi_divergence")
-    for div in rsi_divergences.get("bearish", []):
+    if rsi_divergences.get("bearish"):
         divergences.append("bearish_rsi_divergence")
 
     return {"rsi_status": rsi_status, "divergences": divergences}
 
+
 def assess_bollinger_state(bollinger_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Assesses the Bollinger Bands state based on various markers and bandwidth.
+    Assesses the Bollinger Bands state based on recent markers and bandwidth.
     """
-    bollinger_status = "unknown"
-    volatility_assessment = "unknown"
-    overall_trend = "unknown" # Can be derived from walking the bands
-
     if bollinger_data.get("status") != "success" or not bollinger_data.get("bollinger"):
         return {"bollinger_status": "insufficient_data", "volatility_assessment": "unknown", "overall_trend": "unknown"}
 
-    squeeze_markers = bollinger_data.get("squeeze_markers", [])
-    walking_the_bands_markers = bollinger_data.get("walking_the_bands_markers", [])
-    bandwidth_data = bollinger_data.get("bandwidth_data", {})
+    timestamps = bollinger_data["bollinger"].get("timestamps", [])
+    bollinger_status = "unknown"
+    volatility_assessment = "unknown"
+    overall_trend = "unknown"
 
-    # Squeeze detection
-    if squeeze_markers:
-        # Check if the latest marker is a squeeze
-        latest_squeeze = squeeze_markers[-1]
-        # More robust check needed for recency
+    # Volatility from the latest bandwidth (bandwidth = (upper - lower) / middle).
+    # Thresholds are heuristic and may need tuning.
+    bandwidth_values = bollinger_data.get("bandwidth_data", {}).get("bandwidth", [])
+    latest_bandwidth = bandwidth_values[-1] if bandwidth_values else None
+    if latest_bandwidth is not None:
+        if latest_bandwidth > 0.10:
+            volatility_assessment = "high"
+        elif latest_bandwidth < 0.02:
+            volatility_assessment = "low"
+        else:
+            volatility_assessment = "moderate"
+
+    # Squeeze (recent only)
+    if _recent_markers(bollinger_data.get("squeeze_markers", []), timestamps, RECENT_SIGNAL_BARS):
         bollinger_status = "squeezing"
-        volatility_assessment = "low"
+        if volatility_assessment == "unknown":
+            volatility_assessment = "low"
 
-    # Walking the bands detection
-    if walking_the_bands_markers:
-        latest_walking = walking_the_bands_markers[-1]
-        if "Uptrend" in latest_walking.get("text", ""):
+    # Walking the bands (recent only); takes precedence over squeeze
+    recent_walking = _recent_markers(bollinger_data.get("walking_the_bands_markers", []), timestamps, RECENT_SIGNAL_BARS)
+    if recent_walking:
+        text = recent_walking[-1].get("text", "")
+        if "Uptrend" in text:
             bollinger_status = "walking_upper_band"
             overall_trend = "strong_uptrend"
-        elif "Downtrend" in latest_walking.get("text", ""):
+        elif "Downtrend" in text:
             bollinger_status = "walking_lower_band"
             overall_trend = "strong_downtrend"
-        volatility_assessment = "expanding" # Implies expanding volatility
+        if volatility_assessment == "unknown":
+            volatility_assessment = "expanding"
 
-    # Bandwidth assessment
-    bandwidth_values = bandwidth_data.get("bandwidth", [])
-    if bandwidth_values:
-        latest_bandwidth = bandwidth_values[-1]
-        # Compare to historical average or thresholds
-        # For simplicity, let's just say if it's high or low
-        if latest_bandwidth is not None:
-            # These thresholds are arbitrary and need tuning
-            if latest_bandwidth > 0.10: # Example: >10% of price is high volatility
-                volatility_assessment = "high"
-            elif latest_bandwidth < 0.02: # Example: <2% of price is low volatility
-                volatility_assessment = "low"
-            else:
-                volatility_assessment = "moderate"
-    
-    # If no specific status from markers, default based on volatility
-    if bollinger_status == "unknown" and volatility_assessment != "unknown":
+    # No marker: fall back to volatility
+    if bollinger_status == "unknown":
         if volatility_assessment == "low":
             bollinger_status = "contracting"
         elif volatility_assessment == "high":
             bollinger_status = "expanding"
+        elif volatility_assessment == "moderate":
+            bollinger_status = "normal"
 
     return {
         "bollinger_status": bollinger_status,
         "volatility_assessment": volatility_assessment,
-        "overall_trend": overall_trend
+        "overall_trend": overall_trend,
     }
+
 
 def get_technical_state(
     macd_data: Dict[str, Any],
@@ -171,20 +188,32 @@ def get_technical_state(
         volatility_assessment=bollinger_assessment["volatility_assessment"]
     )
 
-    # Aggregate divergences
     technical_state.divergences.extend(macd_assessment["divergences"])
     technical_state.divergences.extend(rsi_assessment["divergences"])
 
-    # Determine overall trend and momentum
-    # This is a simplified aggregation and can be made more sophisticated
-    if "strong_uptrend" in bollinger_assessment["overall_trend"] or "bullish_crossover" in macd_assessment["macd_status"]:
+    # Strong signals: Bollinger band walking or a recent MACD crossover.
+    macd_status = macd_assessment["macd_status"]
+    band_trend = bollinger_assessment["overall_trend"]
+    strong_up = band_trend == "strong_uptrend" or macd_assessment["recent_crossover"] == "bullish"
+    strong_down = band_trend == "strong_downtrend" or macd_assessment["recent_crossover"] == "bearish"
+
+    if strong_up and not strong_down:
         technical_state.overall_trend = "uptrend"
         technical_state.momentum_assessment = "strong_bullish"
-    elif "strong_downtrend" in bollinger_assessment["overall_trend"] or "bearish_crossover" in macd_assessment["macd_status"]:
+    elif strong_down and not strong_up:
         technical_state.overall_trend = "downtrend"
         technical_state.momentum_assessment = "strong_bearish"
-    elif technical_state.macd_status == "bullish" or technical_state.rsi_status == "neutral":
+    elif strong_up and strong_down:
+        technical_state.overall_trend = "sideways"
+        technical_state.momentum_assessment = "mixed"
+    elif macd_status.startswith("bullish") and macd_status.endswith("above_zero"):
+        technical_state.overall_trend = "uptrend"
+        technical_state.momentum_assessment = "moderate_bullish"
+    elif macd_status.startswith("bearish") and macd_status.endswith("below_zero"):
+        technical_state.overall_trend = "downtrend"
+        technical_state.momentum_assessment = "moderate_bearish"
+    elif macd_status != "insufficient_data":
         technical_state.overall_trend = "sideways"
         technical_state.momentum_assessment = "neutral"
-    
+
     return technical_state

@@ -1,4 +1,6 @@
+import json
 import os
+from typing import List, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -12,15 +14,37 @@ TAVILY_API_URL = "https://api.tavily.com/search"
 FMP_API_URL = "https://financialmodelingprep.com/stable"
 SQLITE_DB_FILE = "./app/database/test.db" # Using a relative path for simplicity, adjust as needed
 
+REDIS_URL = os.getenv("REDIS_URL")  # e.g. redis://:password@host:6379/0 (takes precedence over the fields below)
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
 REDIS_PASSWORD=os.getenv("REDIS_PASSWORD", None)
 REDIS_DB = int(os.getenv("REDIS_DB", 0))
 
-CORS_ORIGINS = [
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+
+_DEFAULT_CORS_ORIGINS = [
     "http://localhost:3000",
     "https://monodara.github.io",
 ]
+
+
+def _parse_cors_origins(raw: Optional[str]) -> List[str]:
+    """Parses CORS_ORIGINS from a JSON list or a comma-separated string."""
+    if not raw or not raw.strip():
+        return _DEFAULT_CORS_ORIGINS
+    raw = raw.strip()
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(o).strip() for o in parsed if str(o).strip()]
+        except json.JSONDecodeError:
+            pass
+    origins = [o.strip().strip("'\"") for o in raw.strip("[]").split(",")]
+    return [o for o in origins if o] or _DEFAULT_CORS_ORIGINS
+
+
+CORS_ORIGINS = _parse_cors_origins(os.getenv("CORS_ORIGINS"))
 
 MARKET_ETFS = {
     "SPY": "S&P 500 ETF",

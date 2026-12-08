@@ -1,18 +1,30 @@
 import uvicorn
-import logging # Import logging module
+import logging
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routers import api_router
 from app.database.connection import create_stock_price_table, close_db_connection
-from app.config.settings import CORS_ORIGINS
+from app.config.settings import CORS_ORIGINS, LOG_LEVEL
 
-# Configure logging
-logging.basicConfig(level=logging.DEBUG) # Set root logger level to DEBUG
+# Log level is configurable via the LOG_LEVEL env var (default INFO).
+logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO))
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await create_stock_price_table()
+    try:
+        yield
+    finally:
+        await close_db_connection()
+
 
 app = FastAPI(
     title="MSignalAI Backend",
     description="API for MSignalAI to fetch stock data.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -24,14 +36,6 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
-
-@app.on_event("startup")
-async def startup_event():
-    await create_stock_price_table()
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    await close_db_connection()
 
 @app.get("/")
 def read_root():

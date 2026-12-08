@@ -27,11 +27,8 @@ async def _make_fmp_request(endpoint: str, symbol: str, limit: int = 4, period: 
     try:
         logger.info(f"Fetching {endpoint} for {symbol} from FMP API.")
         response = requests.get(url, params=params)
-        print(f"url: {url}")
-        print(f"params: {params}")
         response.raise_for_status()  # Raise an exception for HTTP errors
         data = response.json()
-        print(f"response data: {data}")
 
         if not data:
             logger.warning(f"No data found for {endpoint} for {symbol}.")
