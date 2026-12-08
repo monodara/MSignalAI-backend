@@ -31,13 +31,10 @@ async def get_stock_news_service(symbol: str, time_range_days: int = 1) -> List[
         # 2. Format news using Gemini LLM (one by one)
         formatted_news = await format_news_with_gemini(raw_news, symbol)
 
-        # 3. Cache the formatted news. An empty result for existing raw news means formatting failed,
-        # so do not cache it and let the next request try again.
-        if formatted_news:
-            set_cached_data(cache_key, {"events": formatted_news}, ex=3600) # Cache for 1 hour
-            logger.info(f"News Service: Cached {len(formatted_news)} formatted news events for {symbol}.")
-        else:
-            logger.warning(f"News Service: Formatting returned no events for {symbol}; not caching.")
+        # 3. Cache the formatted news. An empty list is a valid result (no relevant articles);
+        # formatting failures raise and are therefore never cached.
+        set_cached_data(cache_key, {"events": formatted_news}, ex=3600) # Cache for 1 hour
+        logger.info(f"News Service: Cached {len(formatted_news)} formatted news events for {symbol}.")
 
         return formatted_news
 

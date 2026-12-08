@@ -161,7 +161,7 @@ async def format_news_with_gemini(raw_news_article_content: List[Dict[str, Any]]
     """
     if not client:
         logger.error("Gemini API key is not configured.")
-        return []
+        raise HTTPException(status_code=500, detail="Gemini API key is not configured.")
 
     if not raw_news_article_content:
         return []
@@ -184,7 +184,13 @@ async def format_news_with_gemini(raw_news_article_content: List[Dict[str, Any]]
             model=GEMINI_MODEL,
             contents=user_content,
             config={
-                "system_instruction": "You are a financial analyst. Analyze each provided article and extract stock-related events into a JSON array.",
+                "system_instruction": (
+                    "You are a financial analyst. Analyze each provided article and extract stock-related events "
+                    "into a JSON array. Only include events that are materially about the given stock symbol or "
+                    "its company. Skip articles that are unrelated to it, such as general news, other companies, "
+                    "weather or lifestyle content, and articles that merely mention the company in passing. "
+                    "If no article is relevant, return an empty array."
+                ),
                 "response_mime_type": "application/json",
                 "response_schema": EVENT_SCHEMA,
                 **fast_thinking_config(GEMINI_MODEL),
@@ -199,13 +205,14 @@ async def format_news_with_gemini(raw_news_article_content: List[Dict[str, Any]]
         return attach_article_metadata(events, raw_news_article_content)
 
     except json.JSONDecodeError as je:
-        logger.error(f"Gemini returned invalid JSON for article: {je}")
-        return []
+        # Failures raise instead of returning [], because [] is a valid result ("no relevant news")
+        # that callers cache.
+        logger.error(f"Gemini returned invalid JSON for news articles: {je}")
+        raise HTTPException(status_code=502, detail="News analysis returned an invalid response.")
     except errors.APIError as e:
-        # Raise instead of returning [] so callers do not cache an empty result for a failed call.
-        logger.error(f"Gemini formatting error for article: {e}")
+        logger.error(f"Gemini formatting error for news articles: {e}")
         status = 503 if is_transient_gemini_error(e) else 502
         raise HTTPException(status_code=status, detail="News analysis is temporarily unavailable.")
     except Exception as e:
-        logger.error(f"Gemini formatting error for article: {str(e)}")
-        return []
+        logger.error(f"Gemini formatting error for news articles: {str(e)}")
+        raise HTTPException(status_code=502, detail="News analysis failed.")
