@@ -9,8 +9,11 @@ TWELVE_DATA_API_KEY = os.getenv("TWELVE_DATA_API_KEY")
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 FMP_API_KEY = os.getenv("FMP_API_KEY")
-# Gemini model used for news formatting, stock analysis and the chat agent. Override with the GEMINI_MODEL env var.
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
+# Gemini models. The free tier of gemini-3-flash-preview only allows 20 requests per day, so it is
+# reserved for the stock analysis (cached for an hour). High-volume calls (news formatting, the chat
+# agent and its tool calls) use GEMINI_MODEL. Both can be overridden with env vars of the same name.
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_ANALYSIS_MODEL = os.getenv("GEMINI_ANALYSIS_MODEL", "gemini-3-flash-preview")
 TWELVE_DATA_API_URL = "https://api.twelvedata.com"
 TAVILY_API_URL = "https://api.tavily.com/search"
 FMP_API_URL = "https://financialmodelingprep.com/stable"

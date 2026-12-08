@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from google.genai import errors
 from pydantic import BaseModel
 
-from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL
+from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL, GEMINI_ANALYSIS_MODEL
 from app.services.gemini_formatter import client, generate_content_with_retry, is_quota_exhausted, is_transient_gemini_error
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.cache.redis_cache import get_cached_data, set_cached_data # Import caching utilities
@@ -60,14 +60,25 @@ async def analyze_stock_with_gemini(symbol: str, timeframe: str = "1day") -> Opt
         logger.info(f"Invoking Gemini for stock analysis: {stock_state.symbol}")
         logger.debug(f"Prompt sent to Gemini: {user_content}")
         
-        response = await generate_content_with_retry(
-            model=GEMINI_MODEL,
-            contents=user_content,
-            config={
-                "response_mime_type": "application/json",
-                "response_schema": AGENT_ANALYSIS_SCHEMA,
-            }
-        )
+        config = {
+            "response_mime_type": "application/json",
+            "response_schema": AGENT_ANALYSIS_SCHEMA,
+        }
+        try:
+            response = await generate_content_with_retry(
+                model=GEMINI_ANALYSIS_MODEL, contents=user_content, config=config
+            )
+        except errors.APIError as e:
+            # The analysis model has a small free daily quota. When it is used up, fall back to the
+            # general model so the feature keeps working.
+            if not is_quota_exhausted(e) or GEMINI_ANALYSIS_MODEL == GEMINI_MODEL:
+                raise
+            logger.warning(
+                f"{GEMINI_ANALYSIS_MODEL} daily quota exhausted, falling back to {GEMINI_MODEL} for {symbol}."
+            )
+            response = await generate_content_with_retry(
+                model=GEMINI_MODEL, contents=user_content, config=config
+            )
         
         analysis = response.parsed
         
