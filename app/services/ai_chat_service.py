@@ -103,6 +103,32 @@ prompt = (
 agent = create_agent(llm, tools, system_prompt=prompt, checkpointer=InMemorySaver()) # Removed extra comma
 
 
+def _extract_text(content: Any) -> str:
+    """
+    Converts a LangChain message content into plain text.
+    Gemini models can return a list of content blocks, e.g.
+    [{"type": "text", "text": "...", "extras": {"signature": "..."}}], instead of a string.
+    Only the text blocks are kept; other blocks (signatures, reasoning, etc.) are ignored.
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        content = [content]
+    if isinstance(content, list):
+        parts: List[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return str(content)
+
+
 async def handle_chat_message(user_message: str, session_id: str = "default_session") -> str: # Modified signature
     """
     Handles a user's chat message using a LangChain agent with Gemini,
@@ -119,21 +145,7 @@ async def handle_chat_message(user_message: str, session_id: str = "default_sess
         )
         
         ai_response_message = response["messages"][-1]
-        
-        # Ensure the final response content is a string
-        if isinstance(ai_response_message, AIMessage):
-            if isinstance(ai_response_message.content, str):
-                ai_response_text = ai_response_message.content
-            elif isinstance(ai_response_message.content, dict) or isinstance(ai_response_message.content, list):
-                # If the content is a structured object (e.g., tool output), convert it to a readable string
-                ai_response_text = json.dumps(ai_response_message.content, indent=2)
-            else:
-                ai_response_text = str(ai_response_message.content)
-        else:
-            # If the last message is not an AIMessage (e.g., FunctionMessage), convert it to string
-            ai_response_text = str(ai_response_message)
-
-        return ai_response_text
+        return _extract_text(getattr(ai_response_message, "content", ai_response_message))
 
     except Exception as e:
         logger.error(f"Error in LangChain agent chat session: {e}")
