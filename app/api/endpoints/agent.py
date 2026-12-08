@@ -31,7 +31,7 @@ async def cached_analysis(
     return result
 
 
-@router.get("/analyze") # Changed to GET, or could be POST with query params
+@router.get("/analyze")
 async def analyze_stock(
     symbol: str = Query(..., description="Stock symbol to analyze"),
     timeframe: str = Query("1day", description="Timeframe for technical analysis (e.g., '1day', '1hour')")

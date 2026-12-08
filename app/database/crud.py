@@ -40,16 +40,6 @@ async def insert_stock_data(
         await db.commit()
 
 
-async def get_historical_data_from_db(symbol: str, interval: str):
-    async with aiosqlite.connect(SQLITE_DB_FILE) as db:
-        db.row_factory = aiosqlite.Row # Return rows as dict-like objects
-        cursor = await db.execute(
-            "SELECT datetime, open, high, low, close, volume FROM stock_prices WHERE symbol = ? AND interval = ? ORDER BY datetime ASC",
-            (symbol, interval)
-        )
-        history = await cursor.fetchall()
-        return [dict(row) for row in history]
-
 async def insert_income_statement(symbol: str, statement: Dict[str, Any]) -> None:
     async with aiosqlite.connect(SQLITE_DB_FILE) as db:
         await db.execute(

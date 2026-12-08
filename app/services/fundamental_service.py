@@ -4,7 +4,7 @@ from typing import Dict, Any, Optional
 import logging
 from fastapi import HTTPException
 
-from app.cache.redis_cache import get_cached_data, set_cached_data, clear_cache
+from app.cache.redis_cache import get_cached_data, set_cached_data
 from app.services.fmp_service import fetch_income_statements, fetch_balance_sheets, fetch_cash_flows
 from app.database.crud import (
     insert_income_statement, get_income_statements_from_db,
@@ -31,7 +31,7 @@ def _create_metric_item(
     value: Optional[float],
     trend: Optional[str] = None,
     status: Optional[str] = None,
-    color: Optional[str] = None, # Added color parameter
+    color: Optional[str] = None,
     is_percentage: bool = False,
     decimal_places: int = 2
 ) -> Dict[str, Any]:

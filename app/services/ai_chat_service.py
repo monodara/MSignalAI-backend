@@ -1,29 +1,21 @@
 # backend/app/services/ai_chat_service.py
 import logging
-import json # Re-add import json
 from typing import Dict, Any, List, Optional
 from fastapi import HTTPException
-from google import genai
-from pydantic import BaseModel, Field
 
 # LangChain imports
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.agents import create_agent
-from langchain.tools import tool # Decorator for creating tools
+from langchain.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage # Added for clarity in prompt
+from langchain_core.messages import HumanMessage, AIMessage
 
 from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL
-from app.services.gemini_formatter import client # Re-use the Gemini client
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.services.ai_agent_service import analyze_stock_with_gemini
-from app.services.price_service import search_stock_service # <--- NEW IMPORT
+from app.services.price_service import search_stock_service
 
 logger = logging.getLogger(__name__)
-
-# Initialize Gemini client (re-using the one from gemini_formatter)
-# This client is used for direct genai calls, but LangChain will use ChatGoogleGenerativeAI
-# gemini_client = client # No longer directly used for chat orchestration
 
 # --- Define LangChain Tools ---
 
@@ -56,8 +48,8 @@ async def perform_ai_analysis_tool(symbol: str, timeframe: str = "1day") -> Opti
         logger.error(f"Error in perform_ai_analysis_tool for {symbol}: {e}")
         return {"error": str(e)}
 
-@tool # <--- NEW TOOL
-async def search_stock_symbol_tool(company_or_symbol: str) -> Optional[str]: # Changed return type
+@tool
+async def search_stock_symbol_tool(company_or_symbol: str) -> Optional[str]:
     """
     Searches for stock symbols based on a keyword (company name or partial symbol).
     Use this tool when the user mentions a company name and you need to find its stock symbol.
@@ -65,7 +57,7 @@ async def search_stock_symbol_tool(company_or_symbol: str) -> Optional[str]: # C
     """
     logger.info(f"LangChain Tool: Searching for stock symbol with keyword: {company_or_symbol}")
     try:
-        results = await search_stock_service(company_or_symbol) # <--- ADDED AWAIT
+        results = await search_stock_service(company_or_symbol)
         if results and results.get("data"):
             # Assuming the first result is the most relevant
             first_result = results["data"][0]
@@ -80,7 +72,7 @@ async def search_stock_symbol_tool(company_or_symbol: str) -> Optional[str]: # C
         return None # Return None on error
 
 # List of all tools available to the agent
-tools = [get_stock_state_tool, perform_ai_analysis_tool, search_stock_symbol_tool] # <--- UPDATED TOOLS LIST
+tools = [get_stock_state_tool, perform_ai_analysis_tool, search_stock_symbol_tool]
 
 # --- LangChain Model and Agent Setup ---
 
@@ -102,7 +94,7 @@ prompt = (
 )
 
 # Create the agent
-agent = create_agent(llm, tools, system_prompt=prompt, checkpointer=InMemorySaver()) # Removed extra comma
+agent = create_agent(llm, tools, system_prompt=prompt, checkpointer=InMemorySaver())
 
 
 def _extract_text(content: Any) -> str:

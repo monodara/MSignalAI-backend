@@ -1,13 +1,12 @@
 # backend/app/services/ai_agent_service.py
 import logging
-import json
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional, List
 from fastapi import HTTPException
 from google.genai import errors
 from pydantic import BaseModel
 
-from app.config.settings import GEMINI_API_KEY, GEMINI_MODEL, GEMINI_ANALYSIS_MODEL
+from app.config.settings import GEMINI_MODEL, GEMINI_ANALYSIS_MODEL
 from app.services.gemini_formatter import client, generate_content_with_retry, is_quota_exhausted, is_transient_gemini_error
 from app.services.stock_state_service import get_stock_state_for_analysis
 from app.cache.redis_cache import get_cached_data, set_cached_data # Import caching utilities

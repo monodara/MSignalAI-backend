@@ -1,5 +1,5 @@
 # backend/app/services/news_state_rules.py
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 import logging
 
 from app.schemas.stock_state import NewsState

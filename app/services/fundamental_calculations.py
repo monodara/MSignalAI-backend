@@ -33,7 +33,7 @@ def calculate_qoq_yoy_growth(
     statements: List[Dict[str, Any]], 
     field: str, 
     period_type: str = "quarter"
-) -> Dict[str, Any]: # Changed return type to Any to include trend markers
+) -> Dict[str, Any]:
     """
     Calculates Quarter-over-Quarter (QoQ) and Year-over-Year (YoY) growth for a given field.
     Assumes statements are sorted by date descending.
@@ -68,7 +68,7 @@ def calculate_qoq_yoy_growth(
         "yoy_trend": get_trend_marker(yoy_growth)
     }
 
-def calculate_margins(income_statements: List[Dict[str, Any]]) -> Dict[str, Any]: # Changed return type to Any
+def calculate_margins(income_statements: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Calculates Gross Profit Margin, Operating Margin, and Net Profit Margin for the latest statement, with trends.
     Assumes statements are sorted by date descending.
@@ -116,7 +116,7 @@ def calculate_margins(income_statements: List[Dict[str, Any]]) -> Dict[str, Any]
             
     return margins
 
-def calculate_roe(income_statements: List[Dict[str, Any]], balance_sheets: List[Dict[str, Any]]) -> Dict[str, Any]: # Changed return type
+def calculate_roe(income_statements: List[Dict[str, Any]], balance_sheets: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Calculates Return on Equity (ROE) for the latest period, with trend.
     Assumes statements are sorted by date descending.
@@ -145,7 +145,7 @@ def calculate_roe(income_statements: List[Dict[str, Any]], balance_sheets: List[
             
     return {"roe": roe_value, "roe_trend": roe_trend}
 
-def calculate_operating_cash_flow_value(cash_flow_statements: List[Dict[str, Any]]) -> Dict[str, Any]: # Changed return type
+def calculate_operating_cash_flow_value(cash_flow_statements: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Retrieves the latest Net Cash Provided By Operating Activities, with trend.
     Assumes statements are sorted by date descending.
@@ -167,7 +167,7 @@ def calculate_operating_cash_flow_value(cash_flow_statements: List[Dict[str, Any
             
     return {"operatingCashFlow": ocf_value, "operatingCashFlowTrend": ocf_trend}
 
-def calculate_free_cash_flow_value(cash_flow_statements: List[Dict[str, Any]]) -> Dict[str, Any]: # Changed return type
+def calculate_free_cash_flow_value(cash_flow_statements: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Retrieves the latest Free Cash Flow value, with trend.
     Assumes statements are sorted by date descending.
@@ -189,7 +189,7 @@ def calculate_free_cash_flow_value(cash_flow_statements: List[Dict[str, Any]]) -
             
     return {"freeCashFlow": fcf_value, "freeCashFlowTrend": fcf_trend}
 
-def calculate_current_ratio(balance_sheets: List[Dict[str, Any]]) -> Dict[str, Any]: # Changed return type
+def calculate_current_ratio(balance_sheets: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Calculates the Current Ratio for the latest balance sheet, with trend.
     Assumes statements are sorted by date descending.
@@ -218,7 +218,7 @@ def calculate_current_ratio(balance_sheets: List[Dict[str, Any]]) -> Dict[str, A
             
     return {"currentRatio": current_ratio_value, "currentRatioTrend": current_ratio_trend}
 
-def calculate_valuation_metrics() -> Dict[str, Any]: # Changed return type
+def calculate_valuation_metrics() -> Dict[str, Any]:
     """
     Placeholder for valuation metrics (PE, Forward PE, PS), with trends.
     Requires market price data and shares outstanding, which are not directly available here.
@@ -270,7 +270,7 @@ def calculate_fcf_continuity(cash_flow_statements: List[Dict[str, Any]]) -> Dict
 
     return fcf_continuity
 
-def calculate_debt_to_equity(balance_sheets: List[Dict[str, Any]]) -> Dict[str, Any]: # Changed return type
+def calculate_debt_to_equity(balance_sheets: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Calculates the Debt-to-Equity ratio for the latest balance sheet, with trend.
     Assumes statements are sorted by date descending.

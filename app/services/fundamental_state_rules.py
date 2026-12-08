@@ -268,7 +268,7 @@ def get_fundamental_state(
     balance_sheets: List[Dict[str, Any]],
     cash_flow_statements: List[Dict[str, Any]],
     calculated_metrics: Dict[str, Any]
-) -> Dict[str, Dict[str, str]]: # Changed return type to include status and color
+) -> Dict[str, Dict[str, str]]:
     """
     Calculates the overall fundamental state based on various metrics.
     """

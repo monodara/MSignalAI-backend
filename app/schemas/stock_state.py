@@ -1,6 +1,6 @@
 # backend/app/schemas/stock_state.py
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from typing import List
 
 # Re-using FundamentalStateItem from fundamental_state_rules
 class FundamentalStateItem(BaseModel):

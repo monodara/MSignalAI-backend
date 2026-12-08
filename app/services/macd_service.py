@@ -16,7 +16,7 @@ async def get_macd_data_service(symbol: str, interval: str = "1day") -> Dict[str
     不存在则从 Price Service 获取历史价格，再计算 MACD 并缓存。
     同时计算 MACD 柱状图颜色、交叉点和背离标记。
     """
-    cache_key = f"tech:{symbol}:{interval}:macd_full" # Changed cache key to reflect full data
+    cache_key = f"tech:{symbol}:{interval}:macd_full"
     cached_data = get_cached_data(cache_key)
     if cached_data:
         logger.debug(f"MACD Service: Cache hit for {symbol}-{interval}")
