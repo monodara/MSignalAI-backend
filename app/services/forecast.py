@@ -7,8 +7,11 @@ Three models are compared on the same history:
 - ewma: RiskMetrics exponentially weighted volatility (lambda 0.94), zero drift
 - arima: ARIMA(p,1,q) on log prices, order chosen by AIC on the training window (benchmark)
 
-The model with the lowest 80% interval score in the backtest provides the live bands.
-These are statistical ranges, not price targets.
+Each model is scored in two variants on the same origins: normal ranges, and calibrated ranges whose
+edges are the empirical quantiles of the model's own past standardized errors (only errors already
+observed at each origin). Calibration corrects fat tails, but with time-varying volatility it can
+also make ranges too narrow, so the variant is chosen by the backtest. The model and variant with the
+lowest 80% interval score provide the live bands. These are statistical ranges, not price targets.
 """
 import logging
 import math
@@ -146,17 +149,51 @@ def _next_weekdays(last_date: str, count: int) -> List[str]:
     return [d.strftime("%Y-%m-%d") for d in pd.bdate_range(start=start, periods=count)]
 
 
-def _bands(forecast: Forecast, dates: List[str]) -> List[Dict[str, Any]]:
+def _bands(forecast: Forecast, dates: List[str], quantiles: Dict[str, float]) -> List[Dict[str, Any]]:
+    """Price bands per step; `quantiles` are standardized-error quantiles (see calibrated_quantiles)."""
     bands = []
     for step, date in enumerate(dates, start=1):
-        p25, p75 = interval(forecast, Z_50, step)
-        p10, p90 = interval(forecast, Z_80, step)
-        bands.append({
-            "date": date,
-            "median": round(math.exp(forecast.mean[step - 1]), 4),
-            "p10": round(p10, 4), "p25": round(p25, 4), "p75": round(p75, 4), "p90": round(p90, 4),
-        })
+        m, s = forecast.mean[step - 1], forecast.std[step - 1]
+        band = {"date": date, "median": round(math.exp(m), 4)}
+        for key in QUANTILE_KEYS:
+            band[key] = round(math.exp(m + quantiles[key] * s), 4)
+        bands.append(band)
     return bands
+
+
+# --- Calibration --------------------------------------------------------------------------
+
+# Range edges as quantiles of the standardized error z = (actual log price - mean) / std:
+# p10/p90 bound the 80% range, p25/p75 the 50% range.
+QUANTILE_KEYS = ("p10", "p25", "p75", "p90")
+QUANTILE_LEVELS = {"p10": 0.10, "p25": 0.25, "p75": 0.75, "p90": 0.90}
+GAUSSIAN_QUANTILES = {"p10": -Z_80, "p25": -Z_50, "p75": Z_50, "p90": Z_80}
+# Past errors needed before a calibrated range is evaluated or used.
+CALIBRATION_MIN_ERRORS = 40
+# Each model is scored with normal ranges and with calibrated ranges.
+VARIANTS = ("normal", "calibrated")
+
+
+def calibrated_quantiles(errors: np.ndarray) -> Dict[str, float]:
+    """
+    Empirical quantiles of past standardized errors, used instead of the normal quantiles.
+    Stock returns have fatter tails than a normal distribution, so a normal 80% range tends to
+    hold less than 80% of the time; using the errors the model actually made corrects for that
+    (and for any skew). This is a simple form of conformal calibration.
+    """
+    return {key: float(np.quantile(errors, level)) for key, level in QUANTILE_LEVELS.items()}
+
+
+def _score(mean: float, std: float, quantiles: Dict[str, float], base: float, actual: float) -> Tuple[bool, bool, float, float]:
+    """Hits of the 50% and 80% ranges, 80% width and interval score, in percent of the origin price."""
+    lo50, hi50 = math.exp(mean + quantiles["p25"] * std), math.exp(mean + quantiles["p75"] * std)
+    lo80, hi80 = math.exp(mean + quantiles["p10"] * std), math.exp(mean + quantiles["p90"] * std)
+    return (
+        lo50 <= actual <= hi50,
+        lo80 <= actual <= hi80,
+        (hi80 - lo80) / base * 100,
+        interval_score(lo80 / base * 100, hi80 / base * 100, actual / base * 100),
+    )
 
 
 def _live_arima_forecast(backtested: "ArimaModel", log_prices: np.ndarray, horizon: int) -> Forecast:
@@ -195,70 +232,103 @@ def compute_forecast(closes: List[float], timestamps: List[str], horizon: int = 
         return {"status": "insufficient_data", "bars": n, "min_bars": MIN_BARS, "horizon": horizon}
 
     log_prices = np.log(closes_arr)
-    origins = range(TRAIN_BARS - 1, n - horizon)
+    origins = list(range(TRAIN_BARS - 1, n - horizon))
 
     simple_models: Dict[str, Callable[[np.ndarray, int], Forecast]] = {
         "random_walk": random_walk_forecast,
         "ewma": ewma_forecast,
     }
-    rows: Dict[str, List[Tuple[bool, bool, float, float]]] = {name: [] for name in simple_models}
+    # Per model and origin: forecast mean and std of the log price `horizon` bars ahead.
+    forecasts: Dict[str, List[Tuple[float, float]]] = {name: [] for name in simple_models}
 
     try:
         arima: Optional[ArimaModel] = ArimaModel(log_prices[:TRAIN_BARS])
-        rows["arima"] = []
+        forecasts["arima"] = []
     except Exception as e:
         logger.warning(f"Forecast: ARIMA benchmark unavailable: {e}")
         arima = None
 
-    def record(name: str, forecast: Forecast, origin: int) -> None:
-        base = closes_arr[origin]
-        actual = closes_arr[origin + horizon]
-        lo50, hi50 = interval(forecast, Z_50, horizon)
-        lo80, hi80 = interval(forecast, Z_80, horizon)
-        rows[name].append((
-            lo50 <= actual <= hi50,
-            lo80 <= actual <= hi80,
-            (hi80 - lo80) / base * 100,
-            interval_score(lo80 / base * 100, hi80 / base * 100, actual / base * 100),
-        ))
-
+    # Pass 1: walk forward and keep every model's forecast at the horizon.
     for origin in origins:
         history = log_prices[: origin + 1]
         for name, model in simple_models.items():
-            record(name, model(history, horizon), origin)
+            f = model(history, horizon)
+            forecasts[name].append((float(f.mean[-1]), float(f.std[-1])))
         if arima is not None:
             if origin > TRAIN_BARS - 1:
                 arima.extend(log_prices[origin: origin + 1])
             try:
-                record("arima", arima.forecast(horizon), origin)
+                f = arima.forecast(horizon)
+                forecasts["arima"].append((float(f.mean[-1]), float(f.std[-1])))
             except Exception as e:
                 logger.warning(f"Forecast: dropping ARIMA after a failed forecast: {e}")
                 arima = None
-                rows.pop("arima", None)
+                forecasts.pop("arima", None)
 
-    models = {name: _summarize(model_rows) for name, model_rows in rows.items() if model_rows}
+    actual_log = np.array([log_prices[o + horizon] for o in origins])
+    # Origins whose calibration set (errors of earlier origins, already observed by then) is large
+    # enough. Both the normal and the calibrated ranges are evaluated on these same origins.
+    first_eval = CALIBRATION_MIN_ERRORS + horizon - 1
+    eval_indices = range(first_eval, len(origins))
+    if len(eval_indices) < 2 * horizon:
+        return {"status": "insufficient_data", "bars": n, "min_bars": MIN_BARS, "horizon": horizon}
+
+    # Pass 2: score normal and calibrated ranges. At origin k, only errors from origins j with
+    # j + horizon <= k are known, so the calibration never uses information from the future.
+    models: Dict[str, Dict[str, Any]] = {}
+    all_errors: Dict[str, np.ndarray] = {}
+    for name, values in forecasts.items():
+        means = np.array([v[0] for v in values])
+        stds = np.array([v[1] for v in values])
+        errors = (actual_log - means) / stds
+        all_errors[name] = errors
+        normal_rows, calibrated_rows = [], []
+        for k in eval_indices:
+            base, actual = closes_arr[origins[k]], closes_arr[origins[k] + horizon]
+            normal_rows.append(_score(means[k], stds[k], GAUSSIAN_QUANTILES, base, actual))
+            quantiles = calibrated_quantiles(errors[: k - horizon + 1])
+            calibrated_rows.append(_score(means[k], stds[k], quantiles, base, actual))
+        models[name] = {"normal": _summarize(normal_rows), "calibrated": _summarize(calibrated_rows)}
+
     if arima is not None and "arima" in models:
         models["arima"]["order"] = list(arima.order)
-    selected = min(models, key=lambda name: models[name]["interval_score"])
 
-    # Live forecast from the last bar with the selected model.
+    # Calibration helps when errors have fatter tails than a normal distribution, but on real
+    # stocks volatility also changes over time, and quantiles from a calmer past can make ranges
+    # too narrow. So both variants of every model compete, and the best interval score wins.
+    selected, variant = min(
+        ((name, v) for name in models for v in VARIANTS),
+        key=lambda pair: models[pair[0]][pair[1]]["interval_score"],
+    )
+
+    # Live forecast from the last bar with the selected model and variant.
     if selected == "arima" and arima is not None:
         live = _live_arima_forecast(arima, log_prices, horizon)
     else:
         live = simple_models[selected](log_prices, horizon)
+    calibrated = calibrated_quantiles(all_errors[selected])
+    quantiles = calibrated if variant == "calibrated" else GAUSSIAN_QUANTILES
 
-    origin_count = len(origins)
+    evaluated = len(eval_indices)
     return {
         "status": "success",
         "horizon": horizon,
         "as_of": timestamps[-1][:10],
         "last_close": round(float(closes_arr[-1]), 4),
         "model": selected,
-        "bands": _bands(live, _next_weekdays(timestamps[-1], horizon)),
+        "variant": variant,
+        "calibration": {
+            "method": "empirical quantiles of past standardized errors",
+            "errors": int(len(all_errors[selected])),
+            "quantiles": {key: round(value, 4) for key, value in calibrated.items()},
+            "normal_quantiles": {key: round(value, 4) for key, value in GAUSSIAN_QUANTILES.items()},
+        },
+        "bands": _bands(live, _next_weekdays(timestamps[-1], horizon), quantiles),
         "backtest": {
-            "origins": origin_count,
+            "origins": evaluated,
             # Consecutive windows overlap by horizon - 1 bars.
-            "independent_windows": origin_count // horizon,
+            "independent_windows": evaluated // horizon,
+            "calibration_min_errors": CALIBRATION_MIN_ERRORS,
             "models": models,
         },
     }

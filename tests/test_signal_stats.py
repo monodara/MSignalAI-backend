@@ -100,3 +100,21 @@ def test_forward_returns_exclude_the_last_bars(monkeypatch):
 
 def test_short_history():
     assert ss.compute_signal_stats([100.0] * 30, timestamps(30))["status"] == "insufficient_data"
+
+
+def test_benjamini_hochberg_matches_statsmodels():
+    from statsmodels.stats.multitest import multipletests
+
+    p = [0.01, 0.04, 0.03, 0.2, 0.5, 0.002, 0.9]
+    expected = multipletests(p, method="fdr_bh")[1]
+    assert ss.benjamini_hochberg(p) == pytest.approx(list(expected))
+    assert ss.benjamini_hochberg([]) == []
+
+
+def test_q_values_are_added_to_evaluated_rows(stats):
+    _, result = stats
+    for row in result["signals"]:
+        if "p_value" in row:
+            assert row["p_value"] <= row["q_value"] <= 1
+        else:
+            assert "q_value" not in row

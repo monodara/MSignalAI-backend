@@ -16,18 +16,19 @@ logger = logging.getLogger(__name__)
 OUTLOOK_INSTRUCTIONS = (
     "The `outlook` field holds historical statistics from daily data, not predictions. "
     "Write `outlook_summary` from it in 2-3 short sentences, rounding percentages to whole numbers "
-    "(one decimal for returns) and p-values to two decimals: state the 80% range for the horizon in percent "
+    "(one decimal for returns) and q-values to two decimals: state the 80% range for the horizon in percent "
     "together with how often that range held in the backtest, and for each active signal compare how often "
     "the price rose afterwards with the base rate, always giving the number of occurrences. "
-    "Call a difference not statistically significant when p_value is 0.05 or higher or occurrences are too few. "
+    "Judge significance by q_value, the p-value adjusted for testing many signals at once: call a difference "
+    "not statistically significant when q_value is 0.05 or higher or occurrences are too few. "
     "Never turn these numbers into a price target, a forecast of direction or a recommendation. "
     "If `outlook` is null, set `outlook_summary` to an empty string."
 )
 
 
 def analysis_cache_key(symbol: str, timeframe: str) -> str:
-    # v3: analyses include the outlook (5-day range and signal history), with rounded numbers.
-    return f"ai_analysis:v3:{symbol}:{timeframe}"
+    # v4: the outlook uses calibrated ranges and q-values.
+    return f"ai_analysis:v4:{symbol}:{timeframe}"
 
 
 def get_cached_analysis(symbol: str, timeframe: str = "1day") -> Optional[Dict[str, Any]]:

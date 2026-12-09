@@ -26,8 +26,8 @@ async def _cached_daily_computation(kind: str, symbol: str, horizon: int, comput
     closes = price["data"]["close"]
     timestamps = price["data"]["timestamps"]
     # Keyed by the last bar, so a new daily bar produces a new result.
-    # v2: the live ARIMA range is refitted on recent bars.
-    cache_key = f"{kind}:v2:{symbol}:{horizon}:{timestamps[-1][:10] if timestamps else 'none'}"
+    # v3: calibrated ranges and Benjamini-Hochberg q-values.
+    cache_key = f"{kind}:v3:{symbol}:{horizon}:{timestamps[-1][:10] if timestamps else 'none'}"
 
     cached = get_cached_data(cache_key)
     if cached:
@@ -61,8 +61,9 @@ def build_outlook_state(forecast: Dict[str, Any], stats: Dict[str, Any]) -> Opti
     if forecast.get("status") == "success":
         last_close = forecast["last_close"]
         final = forecast["bands"][-1]
-        model = forecast["backtest"]["models"][forecast["model"]]
-        outlook.range_model = forecast["model"]
+        variant = forecast.get("variant", "normal")
+        model = forecast["backtest"]["models"][forecast["model"]][variant]
+        outlook.range_model = forecast["model"] if variant == "normal" else f"{forecast['model']} (calibrated)"
         outlook.range_80_low_pct = round((final["p10"] / last_close - 1) * 100, 2)
         outlook.range_80_high_pct = round((final["p90"] / last_close - 1) * 100, 2)
         outlook.backtest_coverage_80 = model["coverage_80"]
@@ -81,6 +82,7 @@ def build_outlook_state(forecast: Dict[str, Any], stats: Dict[str, Any]) -> Opti
                 up_share=row.get("up_share"),
                 median_return_pct=round(row["median"] * 100, 2) if "median" in row else None,
                 p_value=row.get("p_value"),
+                q_value=row.get("q_value"),
             ))
     return outlook
 

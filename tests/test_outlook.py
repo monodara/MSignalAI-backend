@@ -8,10 +8,13 @@ from app.services import price_service
 
 
 FORECAST = {
-    "status": "success", "horizon": 5, "last_close": 100.0, "model": "ewma",
+    "status": "success", "horizon": 5, "last_close": 100.0, "model": "ewma", "variant": "calibrated",
     "bands": [{"date": "2026-12-15", "median": 100, "p10": 94.0, "p25": 97.0, "p75": 103.0, "p90": 106.5}],
     "backtest": {"origins": 245, "independent_windows": 49,
-                 "models": {"ewma": {"coverage_50": 0.5, "coverage_80": 0.79, "width_80_pct": 9, "interval_score": 11}}},
+                 "models": {"ewma": {
+                     "normal": {"coverage_50": 0.5, "coverage_80": 0.76, "width_80_pct": 9, "interval_score": 12},
+                     "calibrated": {"coverage_50": 0.5, "coverage_80": 0.79, "width_80_pct": 9, "interval_score": 11},
+                 }}},
 }
 STATS = {
     "status": "success", "horizon": 5,
@@ -28,7 +31,7 @@ STATS = {
 
 def test_outlook_state_summarizes_range_and_active_signals():
     state = outlook.build_outlook_state(FORECAST, STATS)
-    assert state.range_model == "ewma"
+    assert state.range_model == "ewma (calibrated)"
     assert (state.range_80_low_pct, state.range_80_high_pct) == (-6.0, 6.5)
     assert state.backtest_coverage_80 == 0.79 and state.backtest_independent_windows == 49
     assert state.base_median_return_pct == 0.4

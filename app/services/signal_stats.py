@@ -3,6 +3,8 @@
 Signal history stats ("event study"): for each signal type, what the stock's own price did over
 the next few trading days after past occurrences, compared with its base rate over all days.
 
+p-values are adjusted for testing many signals at once (Benjamini-Hochberg q-values).
+
 Every event is dated on the first day the signal could have been known with the data available
 on that day, so the stats contain no look-ahead:
 - crossovers, zero crosses, RSI zones and band events use indicators built from past prices only;
@@ -120,6 +122,24 @@ def _describe(returns: np.ndarray) -> Dict[str, float]:
     }
 
 
+def benjamini_hochberg(p_values: List[float]) -> List[float]:
+    """
+    Benjamini-Hochberg adjusted p-values (q-values), in the input order. A q-value below 0.05 keeps
+    the expected share of false positives among the "significant" results under 5%.
+    """
+    m = len(p_values)
+    if m == 0:
+        return []
+    order = sorted(range(m), key=lambda i: p_values[i])
+    adjusted = [0.0] * m
+    running_min = 1.0
+    for rank in range(m, 0, -1):  # from the largest p-value down
+        i = order[rank - 1]
+        running_min = min(running_min, p_values[i] * m / rank)
+        adjusted[i] = running_min
+    return adjusted
+
+
 def compute_signal_stats(closes: List[float], timestamps: List[str], horizon: int = 5) -> Dict[str, Any]:
     """
     Forward `horizon`-day log returns after each signal's events, next to the base rate over all
@@ -158,6 +178,12 @@ def compute_signal_stats(closes: List[float], timestamps: List[str], horizon: in
             ups = int(np.sum(returns > 0))
             row["p_value"] = round(float(binomtest(ups, len(returns), base["up_share"]).pvalue), 4)
         rows.append(row)
+
+    # Many signals are tested at once, so some would look significant by chance. Adjust the p-values
+    # with Benjamini-Hochberg (false discovery rate) over the rows that were evaluated.
+    evaluated = [row for row in rows if "p_value" in row]
+    for row, q_value in zip(evaluated, benjamini_hochberg([row["p_value"] for row in evaluated])):
+        row["q_value"] = round(q_value, 4)
 
     return {
         "status": "success",

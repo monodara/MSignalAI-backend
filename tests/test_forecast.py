@@ -56,18 +56,22 @@ def test_backtest_on_a_random_walk_is_close_to_nominal(simulated_forecast):
     _, result = simulated_forecast
     assert result["status"] == "success"
     backtest = result["backtest"]
-    assert backtest["origins"] == 500 - 5 - (fc.TRAIN_BARS - 1)
+    all_origins = 500 - 5 - (fc.TRAIN_BARS - 1)
+    assert backtest["origins"] == all_origins - (fc.CALIBRATION_MIN_ERRORS + 5 - 1)
     assert backtest["independent_windows"] == backtest["origins"] // 5
     assert set(backtest["models"]) == {"random_walk", "ewma", "arima"}
     # On data that really is a Gaussian random walk, the 80% range should hold about 80% of the time.
     # Overlapping windows make this noisy, so the tolerance is wide.
-    assert 0.65 <= backtest["models"]["random_walk"]["coverage_80"] <= 0.95
+    assert 0.65 <= backtest["models"]["random_walk"]["normal"]["coverage_80"] <= 0.95
+    assert set(backtest["models"]["ewma"]) == {"normal", "calibrated"}
     assert backtest["models"]["arima"]["order"] in [list(o) for o in fc.ARIMA_ORDERS]
 
 
 def test_live_bands_are_ordered_and_dated_on_weekdays(simulated_forecast):
     prices, result = simulated_forecast
-    assert result["model"] == min(result["backtest"]["models"], key=lambda m: result["backtest"]["models"][m]["interval_score"])
+    models = result["backtest"]["models"]
+    best = min(((m, v) for m in models for v in fc.VARIANTS), key=lambda p: models[p[0]][p[1]]["interval_score"])
+    assert (result["model"], result["variant"]) == best
     assert result["last_close"] == pytest.approx(prices[-1], rel=1e-6)
     bands = result["bands"]
     assert len(bands) == 5
@@ -109,3 +113,84 @@ def test_live_arima_range_uses_recent_volatility():
     # One-day standard deviation close to the recent volatility, far above the calm first year.
     assert live.std[0] == pytest.approx(recent_sigma, rel=0.3)
     assert live.std[0] > 3 * np.std(returns[:250], ddof=1)
+
+
+def test_calibrated_quantiles_match_empirical_quantiles():
+    errors = np.arange(-50, 51, dtype=float) / 10  # -5.0 .. 5.0, uniform
+    q = fc.calibrated_quantiles(errors)
+    assert q["p10"] == pytest.approx(-4.0) and q["p90"] == pytest.approx(4.0)
+    assert q["p25"] == pytest.approx(-2.5) and q["p75"] == pytest.approx(2.5)
+
+
+def fat_tailed_prices(n=500, seed=5):
+    """Student-t returns (3 degrees of freedom): many more extreme days than a normal distribution."""
+    rng = np.random.default_rng(seed)
+    returns = 0.01 * rng.standard_t(3, n) / np.sqrt(3)  # unit variance before scaling
+    return list(100 * np.exp(np.cumsum(returns)))
+
+
+def test_calibration_corrects_the_coverage_of_fat_tailed_returns():
+    prices = fat_tailed_prices()
+    result = fc.compute_forecast(prices, timestamps(len(prices)))
+    rw = result["backtest"]["models"]["random_walk"]
+    # Normal ranges are too wide in the middle for t-distributed returns: the 50% range over-covers.
+    # Calibrated ranges move both coverages towards their targets.
+    assert abs(rw["calibrated"]["coverage_50"] - 0.5) < abs(rw["normal"]["coverage_50"] - 0.5) + 0.02
+    assert abs(rw["calibrated"]["coverage_80"] - 0.8) <= 0.08
+    assert result["calibration"]["errors"] == len(prices) - 5 - (fc.TRAIN_BARS - 1)
+
+
+def test_calibration_only_uses_errors_known_at_each_origin(monkeypatch):
+    """At evaluation index k, the calibration set must be errors[: k - horizon + 1]."""
+    seen_sizes = []
+    original = fc.calibrated_quantiles
+
+    def spy(errors):
+        seen_sizes.append(len(errors))
+        return original(errors)
+
+    monkeypatch.setattr(fc, "calibrated_quantiles", spy)
+    monkeypatch.setattr(fc, "ArimaModel", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("skip")))
+    prices = random_walk_prices(320)
+    fc.compute_forecast(prices, timestamps(320))
+    horizon = 5
+    origins = 320 - horizon - (fc.TRAIN_BARS - 1)
+    first_eval = fc.CALIBRATION_MIN_ERRORS + horizon - 1
+    expected = [k - horizon + 1 for k in range(first_eval, origins)]
+    # random_walk, then ewma, then one call for the live bands with all errors
+    assert seen_sizes == expected + expected + [origins]
+    assert min(seen_sizes) == fc.CALIBRATION_MIN_ERRORS
+
+
+@pytest.mark.parametrize("variant", fc.VARIANTS)
+def test_live_bands_use_the_selected_variant(monkeypatch, variant):
+    # Make the chosen variant win by scoring the other one badly.
+    original = fc._summarize
+    calls = {"n": 0}
+
+    def rigged(rows):
+        summary = original(rows)
+        calls["n"] += 1
+        is_calibrated = calls["n"] % 2 == 0  # normal is summarized first, then calibrated
+        if (variant == "calibrated") != is_calibrated:
+            summary["interval_score"] += 1000
+        return summary
+
+    monkeypatch.setattr(fc, "_summarize", rigged)
+    prices = fat_tailed_prices()
+    result = fc.compute_forecast(prices, timestamps(len(prices)))
+    assert result["variant"] == variant
+    expected = result["calibration"]["quantiles" if variant == "calibrated" else "normal_quantiles"]
+    band = result["bands"][0]
+    ratio = math.log(band["p90"] / band["median"]) / math.log(band["p10"] / band["median"])
+    assert ratio == pytest.approx(expected["p90"] / expected["p10"], rel=1e-2)
+
+
+def test_calibration_block_is_ordered():
+    prices = fat_tailed_prices()
+    result = fc.compute_forecast(prices, timestamps(len(prices)))
+    q = result["calibration"]["quantiles"]
+    assert q["p10"] < q["p25"] < q["p75"] < q["p90"]
+    band = result["bands"][-1]
+    assert band["p10"] < band["p25"] < band["p75"] < band["p90"]
+    assert result["calibration"]["normal_quantiles"]["p90"] == pytest.approx(fc.Z_80, abs=1e-4)

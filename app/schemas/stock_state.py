@@ -36,6 +36,7 @@ class OutlookSignal(BaseModel):
     up_share: Optional[float] = None  # share of past occurrences followed by a rise
     median_return_pct: Optional[float] = None
     p_value: Optional[float] = None  # binomial test of up_share against the base rate
+    q_value: Optional[float] = None  # p-value adjusted for testing many signals (Benjamini-Hochberg)
 
 class OutlookState(BaseModel):
     """Statistical outlook from daily data. Historical statistics, not predictions."""
