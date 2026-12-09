@@ -1,7 +1,9 @@
-name: Backend tests
+name: Backend CI/CD
 
-# Cloud Build deploys every push to main on its own; this workflow does not gate that deployment.
-# It reports lint and test results on pushes and pull requests.
+# Lint and test on every push and pull request. On pushes to main, deploy to Cloud Run only after
+# the tests pass. The deploy job is skipped until the GCP side is configured (repository variables
+# WIF_PROVIDER and WIF_SERVICE_ACCOUNT, see README "Deployment"). Once it runs, disable the Cloud
+# Build trigger so main is not deployed twice and untested code cannot reach production.
 on:
   push:
     branches:
@@ -13,8 +15,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: msignalai
+  REGION: europe-west1
+  SERVICE: msignal-ai-backend
 
 jobs:
   test:
@@ -41,3 +48,56 @@ jobs:
 
       - name: Test
         run: pytest
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.WIF_PROVIDER != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write  # OIDC token for Workload Identity Federation; no service account keys
+
+    env:
+      IMAGE: ${{ vars.GAR_LOCATION || 'europe-west1' }}-docker.pkg.dev/msignalai/${{ vars.GAR_REPOSITORY || 'cloud-run-source-deploy' }}/msignal-ai-backend:${{ github.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Log in to Artifact Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.GAR_LOCATION || 'europe-west1' }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - name: Build and push image
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      # Deploying only a new image keeps the service's other settings (environment variables,
+      # min/max instances, CPU and memory) as they are.
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v3
+        with:
+          service: ${{ env.SERVICE }}
+          region: ${{ env.REGION }}
+          image: ${{ env.IMAGE }}
+
+      - name: Smoke test
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-delay 10 --max-time 60 \
+            "${{ steps.deploy.outputs.url }}/health"

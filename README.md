@@ -5,7 +5,7 @@
 ![Google Gemini](https://img.shields.io/badge/Google_Gemini-4285F4?style=flat&logo=google&logoColor=white)
 ![LangChain](https://img.shields.io/badge/LangChain-000000?style=flat&logo=langchain&logoColor=white)
 ![Cloud Run](https://img.shields.io/badge/Cloud_Run-4285F4?style=flat&logo=google-cloud&logoColor=white)
-[![Backend tests](https://github.com/monodara/MSignalAI-backend/actions/workflows/test.yml/badge.svg)](https://github.com/monodara/MSignalAI-backend/actions/workflows/test.yml)
+[![Backend CI/CD](https://github.com/monodara/MSignalAI-backend/actions/workflows/test.yml/badge.svg)](https://github.com/monodara/MSignalAI-backend/actions/workflows/test.yml)
 
 The API behind [MSignalAI](https://github.com/monodara/MSignalAI-frontend), a portfolio project that
 turns technical indicators, quarterly fundamentals and recent news into rule-based signals and asks
@@ -34,15 +34,22 @@ Both use about two years (500 bars) of daily prices.
 a random walk with constant volatility, EWMA (RiskMetrics) volatility, and ARIMA on log prices as a
 benchmark. Each model is backtested walk-forward from bar 250 onward, so at every starting day it only
 sees earlier prices. They are compared on coverage (how often the actual close fell inside the range)
-and on the 80% interval score, which penalizes both width and misses. The model with the best score
-draws the live range. For the live range, ARIMA is refitted on the latest 250 bars, because the
-backtest keeps the parameters from the first 250. Consecutive 5-day windows overlap, so the number
-of independent checks (about 49) is reported next to the coverage.
+and on the 80% interval score, which penalizes both width and misses.
+
+Each model is scored in two variants on the same days: *normal* ranges from normal-distribution
+quantiles, and *calibrated* ranges whose edges are the empirical quantiles of the model's own past
+standardized errors (only errors already observed on that day, at least 40). Calibration corrects
+fat tails, but when volatility rises after a calm period it makes ranges too narrow, so neither is
+assumed: the best of the six model/variant pairs by interval score draws the live range. On the
+stocks tested so far the normal variant usually wins. For the live range, ARIMA is refitted on the
+latest 250 bars, because the backtest keeps the parameters from the first 250. Consecutive 5-day
+windows overlap, so the number of independent checks (about 40) is reported next to the coverage.
 
 **Signal history** (`signal_stats.py`). For each signal type (MACD crossovers and zero crosses, RSI
 zones, MACD and RSI divergences, Bollinger Band events), the forward 5-day returns after past
-occurrences are compared with the base rate over all days, using a binomial test. Each event is
-dated on the first day it could have been known:
+occurrences are compared with the base rate over all days, using a binomial test. Because 15 signals
+are tested at once, p-values are adjusted with Benjamini–Hochberg, and significance is judged by the
+adjusted q-value. Each event is dated on the first day it could have been known:
 - MACD divergences need 5 later bars to confirm the price extreme, so they are dated 5 bars later.
 - RSI divergences are found by replaying the detector on every prefix of the history.
 - Signals with fewer than 8 occurrences are not evaluated.
@@ -112,7 +119,8 @@ pytest
 ```
 
 The tests use dummy API keys and fake every external service, so they make no network calls.
-`.github/workflows/test.yml` runs the same commands on every push and pull request.
+`.github/workflows/test.yml` runs the same commands on every push and pull request, and deploys
+`main` only when they pass (see Deployment).
 
 ## Deployment
 
@@ -120,8 +128,55 @@ The tests use dummy API keys and fake every external service, so they make no ne
   on `$PORT`.
 - **Scaling:** `min-instances=0` so the service costs nothing when idle, and `max-instances=1` to cap
   cost. The first request after an idle period waits for a cold start.
-- **Continuous deployment:** Cloud Build builds and deploys every push to `main`. The GitHub Actions
-  test workflow reports results but does not gate the deployment.
+- **Continuous deployment:** `.github/workflows/test.yml` lints and tests every push. On `main`, a
+  `deploy` job runs only after the tests pass: it builds the image, pushes it to Artifact Registry,
+  deploys it to Cloud Run and checks `/health`. Deploying only a new image keeps the service's
+  environment variables and scaling settings. The job authenticates with Workload Identity
+  Federation, so no service account key is stored in GitHub. It is skipped until the setup below is
+  done.
+
+### One-time setup for the test-gated deploy
+
+Run once with `gcloud` (project `msignalai`, number `718880238768`):
+
+```bash
+# 1. A service account for GitHub Actions
+gcloud iam service-accounts create github-deployer --project=msignalai \
+  --display-name="GitHub Actions deployer"
+SA=github-deployer@msignalai.iam.gserviceaccount.com
+
+# 2. Workload Identity Federation, restricted to this repository's main branch
+gcloud iam workload-identity-pools create github --project=msignalai --location=global
+gcloud iam workload-identity-pools providers create-oidc msignalai-backend \
+  --project=msignalai --location=global --workload-identity-pool=github \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository=='monodara/MSignalAI-backend' && assertion.ref=='refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding "$SA" --project=msignalai \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/718880238768/locations/global/workloadIdentityPools/github/attribute.repository/monodara/MSignalAI-backend"
+
+# 3. Least-privilege roles: deploy this one service, run it as its runtime account, push images
+gcloud run services add-iam-policy-binding msignal-ai-backend --region=europe-west1 \
+  --member="serviceAccount:$SA" --role=roles/run.developer
+gcloud iam service-accounts add-iam-policy-binding \
+  718880238768-compute@developer.gserviceaccount.com --project=msignalai \
+  --member="serviceAccount:$SA" --role=roles/iam.serviceAccountUser
+gcloud artifacts repositories add-iam-policy-binding cloud-run-source-deploy \
+  --location=europe-west1 --project=msignalai \
+  --member="serviceAccount:$SA" --role=roles/artifactregistry.writer
+```
+
+Then, in the GitHub repository under *Settings → Secrets and variables → Actions → Variables*, add:
+
+| Variable | Value |
+| --- | --- |
+| `WIF_PROVIDER` | `projects/718880238768/locations/global/workloadIdentityPools/github/providers/msignalai-backend` |
+| `WIF_SERVICE_ACCOUNT` | `github-deployer@msignalai.iam.gserviceaccount.com` |
+| `GAR_REPOSITORY` | Only if your Artifact Registry repository is not `cloud-run-source-deploy` |
+
+After the first successful deploy from GitHub Actions, **disable the Cloud Build trigger** in the
+Cloud Console (Cloud Build → Triggers). Otherwise every push is deployed twice, once without tests.
 
 ## Project structure
 
