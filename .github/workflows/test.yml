@@ -1,9 +1,8 @@
 name: Backend CI/CD
 
 # Lint and test on every push and pull request. On pushes to main, deploy to Cloud Run only after
-# the tests pass. The deploy job is skipped until the GCP side is configured (repository variables
-# WIF_PROVIDER and WIF_SERVICE_ACCOUNT, see README "Deployment"). Once it runs, disable the Cloud
-# Build trigger so main is not deployed twice and untested code cannot reach production.
+# the tests pass. Deployment uses Workload Identity Federation; the deploy job is skipped when the
+# repository variables WIF_PROVIDER and WIF_SERVICE_ACCOUNT are not set (e.g. in forks).
 on:
   push:
     branches:

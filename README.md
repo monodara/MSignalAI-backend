@@ -132,51 +132,7 @@ The tests use dummy API keys and fake every external service, so they make no ne
   `deploy` job runs only after the tests pass: it builds the image, pushes it to Artifact Registry,
   deploys it to Cloud Run and checks `/health`. Deploying only a new image keeps the service's
   environment variables and scaling settings. The job authenticates with Workload Identity
-  Federation, so no service account key is stored in GitHub. It is skipped until the setup below is
-  done.
-
-### One-time setup for the test-gated deploy
-
-Run once with `gcloud` (project `msignalai`, number `718880238768`):
-
-```bash
-# 1. A service account for GitHub Actions
-gcloud iam service-accounts create github-deployer --project=msignalai \
-  --display-name="GitHub Actions deployer"
-SA=github-deployer@msignalai.iam.gserviceaccount.com
-
-# 2. Workload Identity Federation, restricted to this repository's main branch
-gcloud iam workload-identity-pools create github --project=msignalai --location=global
-gcloud iam workload-identity-pools providers create-oidc msignalai-backend \
-  --project=msignalai --location=global --workload-identity-pool=github \
-  --issuer-uri="https://token.actions.githubusercontent.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-  --attribute-condition="assertion.repository=='monodara/MSignalAI-backend' && assertion.ref=='refs/heads/main'"
-gcloud iam service-accounts add-iam-policy-binding "$SA" --project=msignalai \
-  --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/718880238768/locations/global/workloadIdentityPools/github/attribute.repository/monodara/MSignalAI-backend"
-
-# 3. Least-privilege roles: deploy this one service, run it as its runtime account, push images
-gcloud run services add-iam-policy-binding msignal-ai-backend --region=europe-west1 \
-  --member="serviceAccount:$SA" --role=roles/run.developer
-gcloud iam service-accounts add-iam-policy-binding \
-  718880238768-compute@developer.gserviceaccount.com --project=msignalai \
-  --member="serviceAccount:$SA" --role=roles/iam.serviceAccountUser
-gcloud artifacts repositories add-iam-policy-binding cloud-run-source-deploy \
-  --location=europe-west1 --project=msignalai \
-  --member="serviceAccount:$SA" --role=roles/artifactregistry.writer
-```
-
-Then, in the GitHub repository under *Settings → Secrets and variables → Actions → Variables*, add:
-
-| Variable | Value |
-| --- | --- |
-| `WIF_PROVIDER` | `projects/718880238768/locations/global/workloadIdentityPools/github/providers/msignalai-backend` |
-| `WIF_SERVICE_ACCOUNT` | `github-deployer@msignalai.iam.gserviceaccount.com` |
-| `GAR_REPOSITORY` | Only if your Artifact Registry repository is not `cloud-run-source-deploy` |
-
-After the first successful deploy from GitHub Actions, **disable the Cloud Build trigger** in the
-Cloud Console (Cloud Build → Triggers). Otherwise every push is deployed twice, once without tests.
+  Federation using a deploy-only service account, so no service account key is stored in GitHub.
 
 ## Project structure
 
